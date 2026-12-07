@@ -145,12 +145,20 @@ async function createStoreBackup(store, reason = "manual") {
   return backupMetadata(envelope);
 }
 
+function compareBackups(a, b) {
+  const byRevision = (b.revision || 0) - (a.revision || 0);
+  if (byRevision) return byRevision;
+  return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+}
+
 async function listStoreBackups(limit = 30) {
   const max = Math.max(1, Math.min(Number(limit) || 30, backupLimit()));
   const client = redis();
   if (client) {
-    const envelopes = await client.lrange(backupListKey(), 0, max - 1);
-    return envelopes.map(backupMetadata);
+    // Writers no longer hold the store lock while pushing a backup, so two
+    // backups can land out of insertion order. Rank by revision instead.
+    const envelopes = await client.lrange(backupListKey(), 0, backupLimit() - 1);
+    return envelopes.map(backupMetadata).sort(compareBackups).slice(0, max);
   }
 
   assertDurableStorage();
@@ -192,24 +200,62 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// A Today burst (warm-up checks, set entries, anything else that writes) is a
+// pile of read-modify-writes against one blob. The lock only needs to cover
+// that mutation. Twelve seconds is enough for a slow blob write to drain a
+// burst; the lock itself expires sooner so a crashed holder does not wedge
+// the next tap. Past this, the save really could not get the store.
+const LOCK_TTL_SECONDS = 15;
+const LOCK_WAIT_MS = 12000;
+const RELEASE_LOCK_SCRIPT = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+else
+  return 0
+end
+`;
+
+async function releaseRedisLock(client, token) {
+  try {
+    if (typeof client.eval === "function") {
+      await client.eval(RELEASE_LOCK_SCRIPT, [lockKey()], [token]);
+      return;
+    }
+  } catch {
+    // Fall through to a compare-and-delete. A failed release must not turn a
+    // committed write into an error; the TTL is the backstop.
+  }
+  try {
+    const current = await client.get(lockKey());
+    if (current === token) await client.del(lockKey());
+  } catch {
+    console.warn("Coach Loop lock cleanup failed; waiting for expiry.");
+  }
+}
+
 async function withRedisLock(client, fn) {
   const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    const acquired = await client.set(lockKey(), token, { nx: true, ex: 5 });
-    if (acquired === "OK" || acquired === true) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let attempt = 0;
+  while (Date.now() < deadline) {
+    let acquired = false;
+    try {
+      const result = await client.set(lockKey(), token, { nx: true, ex: LOCK_TTL_SECONDS });
+      acquired = result === "OK" || result === true;
+    } catch (error) {
+      console.warn("Coach Loop lock attempt failed; retrying.", error && error.message);
+    }
+    if (acquired) {
       try {
         return await fn();
       } finally {
-        try {
-          const current = await client.get(lockKey());
-          if (current === token) await client.del(lockKey());
-        } catch {
-          // The lock expires. Cleanup failure must not change the write outcome.
-          console.warn("Coach Loop lock cleanup failed; waiting for expiry.");
-        }
+        await releaseRedisLock(client, token);
       }
     }
-    await sleep(40 + attempt * 10);
+    attempt += 1;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(250, 30 + attempt * 20, remaining));
   }
   throw new Error("Coach Loop store is busy. Retry in a moment.");
 }
@@ -228,13 +274,17 @@ async function backupAfterWrite(next) {
 async function updateStoreData(createDefaultState, updater) {
   const client = redis();
   if (client) {
-    return withRedisLock(client, async () => {
+    // The backup copies the whole store. Holding the lock across that copy is
+    // what made a few quick taps time out with "store is busy". The mutation
+    // is committed before the backup starts, and a backup failure stays a warning.
+    const next = await withRedisLock(client, async () => {
       const existing = await client.get(storeKey());
       const current = existing || createDefaultState();
-      const next = await updater(current);
-      await client.set(storeKey(), next);
-      return backupAfterWrite(next);
+      const updated = await updater(current);
+      await client.set(storeKey(), updated);
+      return updated;
     });
+    return backupAfterWrite(next);
   }
 
   const run = async () => {

@@ -254,6 +254,26 @@ async function lockWriteAccess(message = "Saves locked.", isError = false) {
 }
 
 async function api(path, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const isWrite = !["GET", "HEAD"].includes(method);
+  const attempts = isWrite ? 3 : 1;
+  let lastError = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await apiOnce(path, options);
+    } catch (error) {
+      lastError = error;
+      // The store already waits through a burst. One more try covers a lock
+      // left behind by a crashed save. Anything else is a real failure.
+      const retryable = isWrite && /store is busy/i.test(error && error.message || "");
+      if (!retryable || attempt === attempts - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
+async function apiOnce(path, options = {}) {
   const { headers = {}, retryAuth = true, ...fetchOptions } = options;
   const method = String(fetchOptions.method || "GET").toUpperCase();
   const isWrite = !["GET", "HEAD"].includes(method);
@@ -2651,8 +2671,7 @@ function editPlanningPeriod(period) {
 async function removePlanningPeriod(period) {
   if (!window.confirm(`Remove ${period.title}?`)) return;
   try {
-    state.data = await api(`/api/planning-periods/${encodeURIComponent(period.period_id)}`, { method: "DELETE" });
-    render();
+    publishServerState(await api(`/api/planning-periods/${encodeURIComponent(period.period_id)}`, { method: "DELETE" }));
     await refreshCoachSummary();
     setMessage("Planning period removed.");
   } catch (error) {
@@ -2848,28 +2867,91 @@ async function loadState() {
   }
 }
 
+// Checks tapped while an earlier save is still in flight. The response for the
+// earlier tap does not know about them; painting that snapshot alone would
+// uncheck the later taps until their own responses arrived.
+const pendingActivityWrites = [];
+
+function applyActivityPayload(root, activityId, payload) {
+  const activities = root?.active_plan?.activities || [];
+  for (const activity of activities) {
+    if (activity.activity_id !== activityId) continue;
+    const completion = {
+      completed: Boolean(activity.completion?.completed),
+      completed_at: activity.completion?.completed_at || null,
+      logged_date: activity.completion?.logged_date || null,
+      subtasks: { ...(activity.completion?.subtasks || {}) }
+    };
+    if (!payload.subtask_id && typeof payload.completed === "boolean") {
+      completion.completed = payload.completed;
+      completion.logged_date = payload.completed ? (payload.logged_date || completion.logged_date) : null;
+      if (!payload.completed) completion.completed_at = null;
+    }
+    if (payload.subtask_id) completion.subtasks[String(payload.subtask_id)] = Boolean(payload.completed);
+    if (payload.subtasks && typeof payload.subtasks === "object") {
+      for (const [id, completed] of Object.entries(payload.subtasks)) {
+        completion.subtasks[id] = Boolean(completed);
+      }
+    }
+    activity.completion = completion;
+  }
+}
+
+function publishServerState(snapshot, { rerender = true } = {}) {
+  rememberActivitySnapshot(snapshot);
+  if (rerender) render();
+}
+
+function rememberActivitySnapshot(snapshot) {
+  const incoming = Number(snapshot && snapshot.revision);
+  const current = Number(state.data && state.data.revision);
+  const stale = Number.isFinite(incoming) && Number.isFinite(current) && current > 0 && incoming < current;
+  const base = stale ? state.data : snapshot;
+  if (!base) return;
+  if (!pendingActivityWrites.length) {
+    if (!stale) state.data = snapshot;
+    return;
+  }
+  // Copy before overlaying taps that have not saved yet, so a shared response
+  // object is not treated as already stored on the server.
+  const next = JSON.parse(JSON.stringify(base));
+  for (const item of pendingActivityWrites) applyActivityPayload(next, item.activityId, item.payload);
+  state.data = next;
+}
+
 async function updateActivity(activityId, payload) {
+  const pending = { activityId, payload };
+  pendingActivityWrites.push(pending);
   try {
-    state.data = await api(`/api/activities/${encodeURIComponent(activityId)}`, {
+    const next = await api(`/api/activities/${encodeURIComponent(activityId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload)
     });
-    render();
+    const index = pendingActivityWrites.indexOf(pending);
+    if (index >= 0) pendingActivityWrites.splice(index, 1);
+    publishServerState(next);
     await refreshCoachSummary();
   } catch (error) {
+    const index = pendingActivityWrites.indexOf(pending);
+    if (index >= 0) pendingActivityWrites.splice(index, 1);
     setMessage(error.message, true);
     await loadState();
+    if (pendingActivityWrites.length && state.data) {
+      const next = JSON.parse(JSON.stringify(state.data));
+      for (const item of pendingActivityWrites) applyActivityPayload(next, item.activityId, item.payload);
+      state.data = next;
+      render();
+    }
   }
 }
 
 async function saveFeedback(activityId, payload, options = {}) {
   const { silent = false, rerender = true } = options;
   try {
-    state.data = await api(`/api/activities/${encodeURIComponent(activityId)}/feedback`, {
+    publishServerState(await api(`/api/activities/${encodeURIComponent(activityId)}/feedback`, {
       method: "POST",
       body: JSON.stringify(payload)
-    });
-    if (rerender) render();
+    }), { rerender });
     const summaryPromise = refreshCoachSummary();
     if (rerender) {
       await summaryPromise;
@@ -2886,11 +2968,10 @@ async function saveFeedback(activityId, payload, options = {}) {
 async function saveExerciseLog(activityId, payload, options = {}) {
   const { silent = false, rerender = true } = options;
   try {
-    state.data = await api(`/api/activities/${encodeURIComponent(activityId)}/exercise-log`, {
+    publishServerState(await api(`/api/activities/${encodeURIComponent(activityId)}/exercise-log`, {
       method: "POST",
       body: JSON.stringify(payload)
-    });
-    if (rerender) render();
+    }), { rerender });
     const summaryPromise = refreshCoachSummary();
     if (rerender) {
       await summaryPromise;
@@ -2906,11 +2987,10 @@ async function saveExerciseLog(activityId, payload, options = {}) {
 
 async function linkActivityActual(activityId, actualId) {
   try {
-    state.data = await api(`/api/activities/${encodeURIComponent(activityId)}/actual-link`, {
+    publishServerState(await api(`/api/activities/${encodeURIComponent(activityId)}/actual-link`, {
       method: "POST",
       body: JSON.stringify({ actual_id: actualId || null })
-    });
-    render();
+    }));
     await refreshCoachSummary();
     setMessage(actualId ? "Actual linked." : "Actual link cleared.");
     return true;
@@ -3017,12 +3097,11 @@ elements.planImportForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     const payload = parseTextareaJson(elements.planJson);
-    state.data = await api("/api/plans/import", {
+    publishServerState(await api("/api/plans/import", {
       method: "POST",
       body: JSON.stringify(payload)
-    });
+    }));
     elements.planJson.value = "";
-    render();
     await refreshCoachSummary();
     setMessage("Plan imported and activated.");
   } catch (error) {
@@ -3043,11 +3122,10 @@ elements.goalsForm.addEventListener("submit", async (event) => {
       back_health: elements.goalBackHealth.value.trim(),
       recovery: elements.goalRecovery.value.trim()
     };
-    state.data = await api("/api/goals", {
+    publishServerState(await api("/api/goals", {
       method: "PUT",
       body: JSON.stringify({ goals })
-    });
-    render();
+    }));
     await refreshCoachSummary();
     setMessage("Goals saved.");
   } catch (error) {
@@ -3067,12 +3145,11 @@ elements.planningPeriodForm.addEventListener("submit", async (event) => {
       training_load: elements.planningPeriodLoad.value,
       notes: elements.planningPeriodNotes.value.trim()
     };
-    state.data = await api("/api/planning-periods/upsert", {
+    publishServerState(await api("/api/planning-periods/upsert", {
       method: "POST",
       body: JSON.stringify({ planning_periods: [period] })
-    });
+    }));
     resetPlanningPeriodForm();
-    render();
     await refreshCoachSummary();
     setMessage("Planning period saved.");
   } catch (error) {
@@ -3085,11 +3162,10 @@ elements.planningPeriodCancel.addEventListener("click", resetPlanningPeriodForm)
 elements.coachNotesForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    state.data = await api("/api/coach-notes", {
+    publishServerState(await api("/api/coach-notes", {
       method: "PUT",
       body: JSON.stringify({ coach_notes: elements.coachNotes.value })
-    });
-    render();
+    }));
     await refreshCoachSummary();
     setMessage("Coach notes saved.");
   } catch (error) {
@@ -3131,11 +3207,10 @@ elements.actualsForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     const payload = parseTextareaJson(elements.actualsJson);
-    state.data = await api("/api/health/import", {
+    publishServerState(await api("/api/health/import", {
       method: "POST",
       body: JSON.stringify(payload)
-    });
-    render();
+    }));
     await refreshCoachSummary();
     setMessage("Actuals imported.");
   } catch (error) {
@@ -3155,12 +3230,11 @@ elements.gearForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     const payload = parseTextareaJson(elements.gearJson);
-    state.data = await api("/api/gear/upsert", {
+    publishServerState(await api("/api/gear/upsert", {
       method: "POST",
       body: JSON.stringify(payload)
-    });
+    }));
     elements.gearJson.value = "";
-    render();
     await refreshCoachSummary();
     setMessage("Gear saved.");
   } catch (error) {
