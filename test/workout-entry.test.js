@@ -1,0 +1,286 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { JSDOM } = require("jsdom");
+
+const root = path.join(__dirname, "..");
+
+function runInPage(context, code, filename) {
+  new vm.Script(code, { filename }).runInContext(context);
+}
+
+function installClock(context) {
+  runInPage(context, `
+    const RealDate = Date;
+    const nowMs = ${Date.parse("2026-12-20T15:00:00Z")};
+    class ClockDate extends RealDate {
+      constructor(...args) {
+        super(...(args.length ? args : [nowMs]));
+      }
+      static now() { return nowMs; }
+    }
+    globalThis.Date = ClockDate;
+  `, "clock.js");
+}
+
+async function waitFor(predicate) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      if (predicate()) return;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(lastError ? lastError.message : "timed out waiting for the dashboard");
+}
+
+function row(document, title) {
+  return [...document.querySelectorAll("#today-list .subtask-row")].find((item) => item.textContent.includes(title));
+}
+
+function pageState() {
+  return {
+    goals: { primary: "Comeback" },
+    coach_notes: "",
+    streak: { days_without_miss: 1, weeks_without_miss: 1 },
+    gear: [],
+    planning_periods: [],
+    coach_memories: [],
+    exercise_glossary: [],
+    health: { actual_workouts: [] },
+    active_plan: {
+      activities: [
+        {
+          activity_id: "prev",
+          date: "2026-12-02",
+          title: "Full body",
+          type: "strength",
+          required_or_optional: "required",
+          completion: { completed: true, subtasks: {} },
+          subtasks: [
+            { subtask_id: "prev-steps", title: "Step-ups — 2 sets of 8 reps per leg, bodyweight or light dumbbells" },
+            { subtask_id: "prev-squat", title: "Barbell back squat — 3 sets of 8 reps" }
+          ],
+          exercise_logs: {
+            "prev-steps": { exercise_id: "prev-steps", title: "Step-ups", weight_lbs: 70, sets: 2, reps: 10, updated_at: "2026-12-02T12:38:29Z" },
+            "prev-squat": { exercise_id: "prev-squat", title: "Back squat", weight_lbs: 135, sets: 3, reps: 8, updated_at: "2026-12-02T12:00:00Z" }
+          }
+        },
+        {
+          activity_id: "today",
+          date: "2026-12-20",
+          title: "Full-Body B",
+          type: "strength",
+          required_or_optional: "optional",
+          completion: { completed: false, subtasks: {} },
+          exercise_logs: {
+            deadbug: { exercise_id: "deadbug", title: "Dead bug", weight_lbs: 30, sets: 2, reps: 10, updated_at: "2026-12-20T13:30:09Z" }
+          },
+          subtasks: [
+            { subtask_id: "squat", title: "Barbell back squat — 3 sets of 8 reps", log_mode: "strength" },
+            { subtask_id: "deadbug", title: "Dead bug — 2 between-set bouts of 5 slow reps per side", log_mode: "strength" },
+            { subtask_id: "steps", title: "Step-ups — 2 sets of 8 reps per leg, bodyweight, low box", log_mode: "strength" },
+            { subtask_id: "plank", title: "Plank hold", log_mode: "timed" }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+async function loadDashboard(state, calls = []) {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const dom = new JSDOM(html, { url: "http://127.0.0.1:4173/", pretendToBeVisual: true, runScripts: "outside-only" });
+  const { window } = dom;
+  installClock(dom.getInternalVMContext());
+  window.fetch = async (input, options = {}) => {
+    const url = String(input?.url || input);
+    const method = String(options.method || "GET").toUpperCase();
+    const body = options.body ? String(options.body) : "";
+    calls.push({ url, method, body });
+    const respond = (status, payload) => ({ status, ok: status >= 200 && status < 300, json: async () => payload });
+    if (url.includes("/api/session")) return respond(200, { authenticated: true });
+    if (url.includes("/api/state")) return respond(200, state);
+    if (url.includes("/api/coach-summary")) return respond(200, { summary_text: "Synthetic summary" });
+    if (method === "POST" && url.includes("/exercise-log")) {
+      const payload = JSON.parse(body);
+      const activity = state.active_plan.activities.find((item) => item.activity_id === "today");
+      activity.exercise_logs = { ...(activity.exercise_logs || {}), [payload.exercise_id]: payload };
+      return respond(200, state);
+    }
+    if (method === "PATCH" && url.includes("/api/activities/")) {
+      const payload = JSON.parse(body);
+      const activity = state.active_plan.activities.find((item) => item.activity_id === "today");
+      activity.completion = {
+        ...(activity.completion || { completed: false }),
+        subtasks: { ...(activity.completion?.subtasks || {}) }
+      };
+      if (payload.subtask_id) activity.completion.subtasks[payload.subtask_id] = Boolean(payload.completed);
+      return respond(200, state);
+    }
+    return respond(500, { error: "synthetic test does not save this write" });
+  };
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+    runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
+  }
+  await waitFor(() => window.document.querySelector("#today-list h3")?.textContent === "Full-Body B");
+  return dom;
+}
+
+test("focusing a prefilled numeric workout cell selects the whole value, including after mouseup", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = pageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document, window } = dom.window;
+    const squat = row(document, "Barbell back squat");
+    const reps = squat.querySelector("input[name='reps']");
+    assert.equal(reps.value, "8");
+    assert.equal(reps.type, "text");
+    assert.equal(reps.inputMode, "numeric");
+
+    reps.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+    reps.focus();
+    assert.equal(document.activeElement, reps);
+    assert.equal(reps.selectionStart, 0);
+    assert.equal(reps.selectionEnd, 1);
+
+    reps.setSelectionRange(1, 1);
+    reps.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(reps.selectionStart, 0);
+    assert.equal(reps.selectionEnd, 1);
+
+    const weight = squat.querySelector("input[name='weight_lbs']");
+    weight.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+    weight.focus();
+    assert.equal(weight.selectionStart, 0);
+    assert.equal(weight.selectionEnd, String(weight.value).length);
+
+    const time = row(document, "Plank hold").querySelector("input[name='duration_value']");
+    time.value = "30";
+    time.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+    time.focus();
+    assert.equal(time.selectionStart, 0);
+    assert.equal(time.selectionEnd, 2);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(calls.some((call) => call.method === "POST" && call.url.includes("/exercise-log")), false);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("sided exercises label reps per side and keep last-session prefill", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const state = pageState();
+  const dom = await loadDashboard(state);
+
+  try {
+    const { document } = dom.window;
+    const squat = row(document, "Barbell back squat");
+    assert.equal(squat.querySelector(".field-reps").childNodes[0].textContent, "reps");
+    assert.equal(squat.querySelector("input[name='reps']").getAttribute("aria-label"), "Reps per set for Barbell back squat");
+
+    const deadBug = row(document, "Dead bug");
+    assert.equal(deadBug.querySelector(".field-reps").childNodes[0].textContent, "reps / side");
+    assert.match(deadBug.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per side/);
+    assert.equal(deadBug.querySelector("input[name='reps']").value, "10");
+    assert.equal(deadBug.querySelector("input[name='reps']").placeholder, "5");
+    assert.match(deadBug.querySelector(".exercise-total").title, /reps per side/);
+
+    const steps = row(document, "Step-ups");
+    assert.equal(steps.querySelector(".field-reps").childNodes[0].textContent, "reps / leg");
+    assert.match(steps.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per leg/);
+    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "70");
+    assert.equal(steps.querySelector("input[name='sets']").value, "2");
+    assert.equal(steps.querySelector("input[name='reps']").value, "10");
+    assert.equal(steps.querySelector("input[name='weight_lbs']").classList.contains("is-prefill"), true);
+    assert.equal(steps.querySelector("input[name='reps']").placeholder, "8");
+    assert.match(steps.querySelector(".exercise-total").textContent, /1,400 lb/);
+    assert.equal(steps.querySelector(".suggestion-use").hidden, false);
+
+    assert.match(document.querySelector("#today-list .exercise-log-hint").textContent, /reps per side/);
+    await waitFor(() => row(document, "Dead bug").querySelector("input[type='checkbox']").checked === true);
+    assert.equal(row(document, "Step-ups").querySelector("input[type='checkbox']").checked, false);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+function fillField(window, input, value) {
+  input.value = value;
+  input.dispatchEvent(new window.InputEvent("input", { bubbles: true, data: String(value), inputType: "insertText" }));
+  input.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+
+test("filling total lb, sets, and reps marks the exercise complete, including 0 lb", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = pageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document, window } = dom.window;
+    const squat = row(document, "Barbell back squat");
+    assert.equal(squat.querySelector("input[type='checkbox']").checked, false);
+    assert.equal(squat.querySelector(".suggestion-use").hidden, false);
+
+    fillField(window, squat.querySelector("input[name='weight_lbs']"), "0");
+    fillField(window, squat.querySelector("input[name='sets']"), "2");
+    fillField(window, squat.querySelector("input[name='reps']"), "8");
+    await waitFor(() => squat.querySelector("input[type='checkbox']").checked === true);
+    await waitFor(() => calls.some((call) => call.method === "PATCH" && call.url.includes("/api/activities/") && JSON.parse(call.body).completed === true));
+    assert.equal(state.active_plan.activities.find((item) => item.activity_id === "today").completion.subtasks.squat, true);
+
+    const checkbox = squat.querySelector("input[type='checkbox']");
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await waitFor(() => state.active_plan.activities.find((item) => item.activity_id === "today").completion.subtasks.squat === false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(row(document, "Barbell back squat").querySelector("input[type='checkbox']").checked, false);
+
+    fillField(window, row(document, "Barbell back squat").querySelector("input[name='reps']"), "9");
+    await waitFor(() => row(document, "Barbell back squat").querySelector("input[type='checkbox']").checked === true);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("ghosted last-session suggestions do not auto-complete the exercise", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = pageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const steps = row(document, "Step-ups");
+    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "70");
+    assert.equal(steps.querySelector(".suggestion-use").hidden, false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(steps.querySelector("input[type='checkbox']").checked, false);
+    assert.equal(calls.some((call) => call.method === "PATCH" && JSON.parse(call.body || "{}").subtask_id === "steps"), false);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});

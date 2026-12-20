@@ -137,7 +137,49 @@ function parseRepRange(title) {
   }
   const reps = text.match(/\b(\d+)\s+reps?\b/i);
   if (reps) return { min: Number(reps[1]), max: Number(reps[1]) };
+  // "5 slow reps per side" and "8 controlled reps" keep a word between the count and "reps".
+  const wordedReps = text.match(/\b(\d+)(?:\s*[-–]\s*(\d+))?\s+(?:[a-z]+\s+){1,3}reps?\b/i);
+  if (wordedReps) {
+    const low = Number(wordedReps[1]);
+    const high = Number(wordedReps[2] || wordedReps[1]);
+    return { min: Math.min(low, high), max: Math.max(low, high) };
+  }
   return null;
+}
+
+function isUnilateralExercise(title) {
+  const text = String(title || "");
+  if (!text.trim()) return false;
+  if (/\b(?:per|each|every)\s+(?:side|leg|arm|foot|hand)\b/i.test(text)) return true;
+  if (/\b(?:left|right)\s+(?:side|leg|arm)\b/i.test(text)) return true;
+  if (/\b(?:unilateral|single[-\s]?leg|single[-\s]?arm|one[-\s]?arm|one[-\s]?leg|pistols?)\b/i.test(text)) return true;
+  return /\b(?:split\s+squats?|lunges?|step[-\s]?ups?|bulgarian|rear[-\s]?foot\s+elevated|bird[-\s]?dogs?|dead\s?bugs?|suitcase(?:\s+carr(?:y|ies))?|side\s+planks?|copenhagen|pallof)\b/i.test(text);
+}
+
+function unilateralSideUnit(title) {
+  const text = String(title || "");
+  if (/\b(?:per|each|every)\s+legs?\b/i.test(text) || /\b(?:step[-\s]?ups?|lunges?|split\s+squats?|single[-\s]?leg|one[-\s]?leg|pistols?)\b/i.test(text)) {
+    return "leg";
+  }
+  if (/\b(?:per|each|every)\s+arms?\b/i.test(text) || /\b(?:single|one)[-\s]?arm\b/i.test(text)) {
+    return "arm";
+  }
+  return "side";
+}
+
+function unilateralRepsLabel(title) {
+  return isUnilateralExercise(title) ? `reps / ${unilateralSideUnit(title)}` : "reps";
+}
+
+function formatLoggedReps(reps, title) {
+  if (reps === undefined || reps === null || reps === "") return null;
+  if (!isUnilateralExercise(title)) return `${reps} reps`;
+  return `${reps} reps/${unilateralSideUnit(title)}`;
+}
+
+function exerciseVolumeFormulaText(title) {
+  if (!isUnilateralExercise(title)) return "Total weight moved: total weight x sets x reps.";
+  return `Total weight moved: total weight x sets x reps per ${unilateralSideUnit(title)}.`;
 }
 
 function parseRpeTarget(title) {
@@ -278,6 +320,11 @@ if (typeof module !== "undefined" && module.exports) {
     parseSetRepPrescription,
     parseRepRange,
     parseRpeTarget,
+    isUnilateralExercise,
+    unilateralSideUnit,
+    unilateralRepsLabel,
+    formatLoggedReps,
+    exerciseVolumeFormulaText,
     prefillFromLog,
     previousStrengthSession,
     progressionCue,

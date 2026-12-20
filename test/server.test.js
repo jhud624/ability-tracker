@@ -2246,6 +2246,29 @@ test("createCoachSummary includes logged exercise volume", () => {
   assert.match(summary.summary_text, /45 lb x 3 x 10 = 1350 lb/);
 });
 
+test("createCoachSummary labels sided exercise reps as per side", () => {
+  const store = createDefaultState(new Date("2026-06-19T12:00:00"));
+  const activity = store.plans[0].activities.find((item) => item.subtasks.some((subtask) => /bird dog/i.test(subtask.title)));
+  const exercise = activity.subtasks.find((subtask) => /bird dog/i.test(subtask.title));
+  store.exercise_logs = {
+    [activity.activity_id]: {
+      [exercise.subtask_id]: {
+        exercise_id: exercise.subtask_id,
+        title: "Bird dog",
+        weight_lbs: 0,
+        sets: 2,
+        reps: 6,
+        total_weight_lbs: 0
+      }
+    }
+  };
+  store.exercise_logs[activity.activity_id][exercise.subtask_id].weight_lbs = 20;
+  store.exercise_logs[activity.activity_id][exercise.subtask_id].total_weight_lbs = 240;
+
+  const summary = createCoachSummary(store);
+  assert.match(summary.summary_text, /20 lb x 2 x 6 reps\/side = 240 lb/);
+});
+
 test("createStreak uses logged dates instead of planned dates", () => {
   const store = createDefaultState(new Date("2026-06-19T12:00:00"));
   const [first, second] = store.plans[0].activities;

@@ -6,7 +6,11 @@ const {
   previousStrengthSession,
   prefillFromLog,
   progressionCue,
-  normalizeProgression
+  normalizeProgression,
+  parseRepRange,
+  isUnilateralExercise,
+  unilateralRepsLabel,
+  formatLoggedReps
 } = require("../exercise-guidance");
 
 test("check mode is the default for warm-ups, cool-downs, and unloaded mobility", () => {
@@ -178,4 +182,22 @@ test("the load arrow follows the last session, and a plan override wins", () => 
   assert.equal(normalizeProgression(1), undefined);
   assert.equal(prefillFromLog(null), null);
   assert.equal(prefillFromLog({ duration_seconds: 60 }), null);
+});
+
+test("sided prescriptions are detected and labeled as per-side reps", () => {
+  assert.equal(isUnilateralExercise("Dead bug — 2 between-set bouts of 5 slow reps per side"), true);
+  assert.equal(isUnilateralExercise("Step-ups — 2 sets of 8 reps per leg, bodyweight, low box"), true);
+  assert.equal(isUnilateralExercise("Bird-dog — 2 between-set bouts of 5 controlled reps per side"), true);
+  assert.equal(isUnilateralExercise("ATG split squat — 2x8"), true);
+  assert.equal(isUnilateralExercise("Barbell back squat — 3 sets of 8 reps"), false);
+  assert.equal(isUnilateralExercise("Incline dumbbell press — 2 sets of 10 reps"), false);
+  assert.equal(unilateralRepsLabel("Dead bug — 5 slow reps per side"), "reps / side");
+  assert.equal(unilateralRepsLabel("Step-ups — 8 reps per leg"), "reps / leg");
+  assert.equal(unilateralRepsLabel("Barbell back squat — 3x8"), "reps");
+  assert.equal(formatLoggedReps(5, "Dead bug — 5 reps per side"), "5 reps/side");
+  assert.equal(formatLoggedReps(8, "Step-ups — 8 reps per leg"), "8 reps/leg");
+  assert.equal(formatLoggedReps(8, "Barbell back squat"), "8 reps");
+  assert.deepEqual(parseRepRange("Dead bug — 2 between-set bouts of 5 slow reps per side"), { min: 5, max: 5 });
+  assert.deepEqual(parseRepRange("Step-ups — 2 sets of 8 reps per leg, bodyweight, low box"), { min: 8, max: 8 });
+  assert.deepEqual(parseRepRange("Bird-dog — 2 rounds of 5 controlled reps per side"), { min: 5, max: 5 });
 });
