@@ -80,6 +80,7 @@ const elements = {
 
 let unlockResolver = null;
 const EXERCISE_DRAFT_PREFIX = "coach_loop_exercise_log_draft:";
+const EXERCISE_UNCHECKED_PREFIX = "coach_loop_exercise_unchecked:";
 const activeAutosaveFlushers = new Set();
 let dateRefreshInProgress = false;
 // Per-card expand/collapse override in the Week view. Unset = default
@@ -531,20 +532,25 @@ function restoreTodayEditingField(snapshot) {
   const field = [...scope.querySelectorAll("input, textarea, select")]
     .find((control) => control.getAttribute("name") === snapshot.name);
   if (!field) return;
+  restoringTodayEditingField = true;
   try {
-    field.focus({ preventScroll: true });
-  } catch {
     try {
-      field.focus();
+      field.focus({ preventScroll: true });
     } catch {
-      // The rebuilt control can be unfocusable in some test environments.
+      try {
+        field.focus();
+      } catch {
+        // The rebuilt control can be unfocusable in some test environments.
+      }
     }
-  }
-  if (snapshot.selectionStart == null || typeof field.setSelectionRange !== "function") return;
-  try {
-    field.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd ?? snapshot.selectionStart);
-  } catch {
-    // Non-text controls reject a selection range.
+    if (snapshot.selectionStart == null || typeof field.setSelectionRange !== "function") return;
+    try {
+      field.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd ?? snapshot.selectionStart);
+    } catch {
+      // Non-text controls reject a selection range.
+    }
+  } finally {
+    restoringTodayEditingField = false;
   }
 }
 
@@ -590,14 +596,84 @@ function lastExerciseLogFor(activity, exercise) {
   return { ...previous.log, date: previous.date };
 }
 
-function lastExerciseLogText(log) {
+function lastExerciseLogText(log, title) {
   if (!log) return "";
   const pieces = [
     `${compactNumber(log.weight_lbs, 1)} lb`,
     log.sets ? `${log.sets} sets` : null,
-    log.reps ? `${log.reps} reps` : null
+    formatLoggedReps(log.reps, title || log.title)
   ].filter(Boolean);
   return pieces.length ? `Last: ${pieces.join(" · ")}` : "";
+}
+
+function selectNumericFieldValue(input) {
+  if (!input || document.activeElement !== input) return;
+  const length = String(input.value || "").length;
+  try {
+    if (typeof input.setSelectionRange === "function") {
+      input.setSelectionRange(0, length);
+      return;
+    }
+  } catch {
+    // Some mobile browsers reject a range until the field is fully focused.
+  }
+  try {
+    input.select();
+  } catch {
+    // Ignore selection failures on controls that do not support it.
+  }
+}
+
+function attachSelectAllOnNumericFocus(input) {
+  if (!input || input.dataset.selectAllBound === "true") return;
+  input.dataset.selectAllBound = "true";
+  let pointerSelecting = false;
+  let selectTimers = [];
+
+  function clearSelectTimers() {
+    selectTimers.forEach((id) => window.clearTimeout(id));
+    selectTimers = [];
+  }
+
+  function scheduleSelectAll() {
+    if (restoringTodayEditingField) return;
+    selectNumericFieldValue(input);
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => selectNumericFieldValue(input));
+    }
+    // iOS Safari places the caret after focus and can clear a selection on
+    // mouseup/touchend, so re-apply select-all across the tap sequence.
+    [0, 40, 80].forEach((delay) => {
+      selectTimers.push(window.setTimeout(() => selectNumericFieldValue(input), delay));
+    });
+  }
+
+  input.addEventListener("pointerdown", () => {
+    pointerSelecting = true;
+  });
+  input.addEventListener("touchstart", () => {
+    pointerSelecting = true;
+  }, { passive: true });
+  input.addEventListener("focus", () => {
+    if (restoringTodayEditingField) return;
+    scheduleSelectAll();
+  });
+  input.addEventListener("mouseup", (event) => {
+    if (restoringTodayEditingField) return;
+    if (!pointerSelecting && document.activeElement !== input) return;
+    event.preventDefault();
+    scheduleSelectAll();
+    pointerSelecting = false;
+  });
+  input.addEventListener("touchend", () => {
+    if (restoringTodayEditingField) return;
+    scheduleSelectAll();
+    pointerSelecting = false;
+  });
+  input.addEventListener("blur", () => {
+    pointerSelecting = false;
+    clearSelectTimers();
+  });
 }
 
 function workoutLibraryDescription(activity) {
@@ -725,6 +801,30 @@ function readExerciseDraft(activityId, exerciseId) {
 }
 
 let exerciseDraftOwnerSeq = 0;
+let restoringTodayEditingField = false;
+const autoCompleteInFlight = new Set();
+const autoCompleteFailed = new Set();
+
+function autoCompleteAttemptKey(activityId, exerciseId) {
+  return `${activityId}:${exerciseId}`;
+}
+
+async function persistExerciseAutoComplete(activityId, exerciseId) {
+  const key = autoCompleteAttemptKey(activityId, exerciseId);
+  if (autoCompleteFailed.has(key)) return false;
+  if (autoCompleteInFlight.has(key)) return null;
+  autoCompleteInFlight.add(key);
+  try {
+    const saved = await updateActivity(activityId, {
+      subtask_id: exerciseId,
+      completed: true
+    }, { rerender: false });
+    if (!saved) autoCompleteFailed.add(key);
+    return saved;
+  } finally {
+    autoCompleteInFlight.delete(key);
+  }
+}
 
 function nextExerciseDraftOwner() {
   exerciseDraftOwnerSeq += 1;
@@ -809,6 +909,7 @@ function createExerciseNumberField(exercise, name, labelText, options = {}) {
   if (options.placeholder) input.placeholder = options.placeholder;
   input.setAttribute("aria-label", options.ariaLabel);
   input.value = options.value ?? "";
+  attachSelectAllOnNumericFocus(input);
   label.append(input);
 
   return { label, input };
@@ -860,6 +961,10 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
 
   const mode = exerciseLogMode(prescriptionTitle, exercise.logMode);
   const prescription = parseSetRepPrescription(prescriptionTitle);
+  const repRange = parseRepRange(prescriptionTitle);
+  const sideTitle = [prescriptionTitle, selectedTitle, exercise.title].filter(Boolean).join(" ");
+  const unilateral = isUnilateralExercise(sideTitle);
+  const repsLabel = unilateralRepsLabel(sideTitle);
   const weightValue = suggestedFieldValue(log.weight_lbs, prefill?.weight_lbs);
   const setsValue = suggestedFieldValue(log.sets, prefill?.sets);
   const repsValue = suggestedFieldValue(log.reps, prefill?.reps);
@@ -874,10 +979,14 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     ariaLabel: `Sets for ${selectedTitle}`,
     value: setsValue.value
   });
-  const reps = createExerciseNumberField(exercise, "reps", "reps", {
-    ariaLabel: `Reps per set for ${selectedTitle}`,
+  const reps = createExerciseNumberField(exercise, "reps", repsLabel, {
+    title: unilateral ? `Enter reps per ${unilateralSideUnit(sideTitle)}, not the combined total for both sides.` : "Reps per set.",
+    ariaLabel: unilateral
+      ? `Reps per ${unilateralSideUnit(sideTitle)} for ${selectedTitle}`
+      : `Reps per set for ${selectedTitle}`,
     value: repsValue.value
   });
+  if (unilateral) reps.label.classList.add("is-unilateral");
   weight.label.classList.add("field-weight");
   sets.label.classList.add("field-sets");
   reps.label.classList.add("field-reps");
@@ -887,6 +996,8 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   if (prescription) {
     sets.input.placeholder = prescription.sets;
     if (!prescription.unit) reps.input.placeholder = prescription.reps;
+  } else if (repRange) {
+    reps.input.placeholder = repRange.min === repRange.max ? String(repRange.min) : `${repRange.min}-${repRange.max}`;
   }
 
   const timeLabel = document.createElement("label");
@@ -903,6 +1014,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   timeInput.autocomplete = "off";
   timeInput.spellcheck = false;
   timeInput.setAttribute("aria-label", `Time for ${selectedTitle}`);
+  attachSelectAllOnNumericFocus(timeInput);
   const timeUnit = document.createElement("select");
   timeUnit.name = "duration_unit";
   timeUnit.setAttribute("aria-label", `Time unit for ${selectedTitle}`);
@@ -935,7 +1047,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
 
   const total = document.createElement("span");
   total.className = "exercise-total";
-  total.title = "Total weight moved: total weight x sets x reps.";
+  total.title = exerciseVolumeFormulaText(sideTitle);
   if (suggestionState.pending) total.classList.add("is-prefill");
 
   const last = document.createElement("span");
@@ -974,7 +1086,10 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
       last.textContent = "Last time · not logged yet";
       return;
     }
-    last.textContent = lastExerciseLogText(lastExerciseLogFor(activity, { ...exercise, title: current.title }));
+    last.textContent = lastExerciseLogText(
+      lastExerciseLogFor(activity, { ...exercise, title: current.title }),
+      [prescriptionTitle, current.title, selectedTitle].filter(Boolean).join(" ")
+    );
   }
 
   function markSuggestionAccepted() {
@@ -1013,8 +1128,55 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   };
 }
 
-function exerciseLogHasData(payload) {
-  return ["weight_lbs", "sets", "reps", "duration_seconds"].some((field) => Number(payload[field]) > 0);
+function fieldIsFilled(value) {
+  return value !== undefined && value !== null && String(value).trim() !== "";
+}
+
+function exerciseLogFieldsComplete(payload, mode = "strength") {
+  if (mode === "timed") {
+    return fieldIsFilled(payload?.duration_seconds) && fieldIsFilled(payload?.sets);
+  }
+  if (mode === "loaded-timed") {
+    return fieldIsFilled(payload?.duration_seconds) && fieldIsFilled(payload?.weight_lbs) && fieldIsFilled(payload?.sets);
+  }
+  return fieldIsFilled(payload?.weight_lbs) && fieldIsFilled(payload?.sets) && fieldIsFilled(payload?.reps);
+}
+
+function exerciseUncheckedKey(activityId, exerciseId) {
+  return `${EXERCISE_UNCHECKED_PREFIX}${activityId}:${exerciseId}`;
+}
+
+function readExerciseUnchecked(activityId, exerciseId) {
+  try {
+    return window.localStorage.getItem(exerciseUncheckedKey(activityId, exerciseId)) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeExerciseUnchecked(activityId, exerciseId, unchecked) {
+  try {
+    if (unchecked) window.localStorage.setItem(exerciseUncheckedKey(activityId, exerciseId), "true");
+    else window.localStorage.removeItem(exerciseUncheckedKey(activityId, exerciseId));
+  } catch {
+    // Manual uncheck memory is a convenience; completion still saves without it.
+  }
+}
+
+function setExerciseCheckboxes(activityId, exerciseId, checked) {
+  [...document.querySelectorAll("[data-activity-id]")].forEach((card) => {
+    if (card.dataset.activityId !== activityId) return;
+    [...card.querySelectorAll("[data-exercise-id]")].forEach((row) => {
+      if (row.dataset.exerciseId !== exerciseId) return;
+      const checkbox = row.querySelector("input[data-subtask-id]");
+      if (checkbox) checkbox.checked = checked;
+    });
+  });
+}
+
+function exerciseLogModeForRow(row, exercise) {
+  const title = row.querySelector("select[name='title']")?.value || exercise.title;
+  return exerciseLogMode(title, exercise.logMode);
 }
 
 function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog = {}) {
@@ -1054,38 +1216,27 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     baselinePayloadSignature = exerciseLogSignature(controls.payload());
   }
 
-  function completeRowSubtask() {
+  async function completeRowSubtask() {
     const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
     if (!checkbox || checkbox.checked) return;
+    if (readExerciseUnchecked(activity.activity_id, exercise.exercise_id)) return;
+    writeExerciseUnchecked(activity.activity_id, exercise.exercise_id, false);
     checkbox.checked = true;
-    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    setExerciseCheckboxes(activity.activity_id, exercise.exercise_id, true);
+    const saved = await persistExerciseAutoComplete(activity.activity_id, exercise.exercise_id);
+    if (saved === false) {
+      checkbox.checked = false;
+      setExerciseCheckboxes(activity.activity_id, exercise.exercise_id, false);
+    }
   }
 
-  let autoCompletePoll = null;
-
-  function queueAutoComplete() {
-    const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
-    if (!checkbox || checkbox.checked) return;
-    // Completing triggers a save + re-render; wait until focus leaves the
-    // row so we never pull the keyboard out from under mid-entry typing.
-    if (!row.contains(document.activeElement)) {
-      completeRowSubtask();
-      return;
-    }
-    if (autoCompletePoll) return;
-    autoCompletePoll = window.setInterval(() => {
-      const box = row.querySelector('input[type="checkbox"][data-subtask-id]');
-      if (!row.isConnected || !box || box.checked) {
-        window.clearInterval(autoCompletePoll);
-        autoCompletePoll = null;
-        return;
-      }
-      if (!row.contains(document.activeElement)) {
-        window.clearInterval(autoCompletePoll);
-        autoCompletePoll = null;
-        completeRowSubtask();
-      }
-    }, 700);
+  function maybeAutoComplete() {
+    if (suggestionState.pending) return;
+    if (readExerciseUnchecked(activity.activity_id, exercise.exercise_id)) return;
+    const visible = readVisiblePayload();
+    const mode = exerciseLogModeForRow(row, exercise);
+    if (!exerciseLogFieldsComplete(visible, mode)) return;
+    void completeRowSubtask();
   }
 
   async function flushAutosave() {
@@ -1119,9 +1270,9 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
       clearExerciseDraft(activity.activity_id, payload.exercise_id);
       clearSavedExerciseEdits(controls.inputs, payload);
       setAutosaveStatus(controls.status, "Saved", "is-saved");
-      // Checking the box re-renders the whole dashboard. A midnight refresh
-      // must not do that, or it would replace unsaved Goals and Coach Notes.
-      if (exerciseLogHasData(payload) && !dateRefreshInProgress) queueAutoComplete();
+      // Checking the box persists completion without rebuilding the card, so
+      // the keyboard can stay open while the athlete is still entering sets.
+      if (!dateRefreshInProgress) maybeAutoComplete();
     } catch (error) {
       setAutosaveStatus(controls.status, "Not saved", "is-error");
       // A concurrent flush can remove this draft while the request is in
@@ -1165,6 +1316,8 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
       // The movement selector fires input before change. Accepting here would
       // keep the old exercise's suggestion and save it under the new name.
       if (input === controls.swap) return;
+      writeExerciseUnchecked(activity.activity_id, exercise.exercise_id, false);
+      autoCompleteFailed.delete(autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id));
       preserveViewportDuring(() => {
         input.dataset.userEdited = "true";
         if (suggestionState.pending) controls.markSuggestionAccepted?.();
@@ -1194,6 +1347,8 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     event.stopPropagation();
     if (!suggestionState.pending) return;
     controls.markSuggestionAccepted?.();
+    writeExerciseUnchecked(activity.activity_id, exercise.exercise_id, false);
+    autoCompleteFailed.delete(autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id));
     controls.inputs.forEach((input) => {
       if (String(input.value) !== "") input.dataset.userEdited = "true";
     });
@@ -1481,7 +1636,7 @@ function renderExerciseLogs(activity, container) {
   container.innerHTML = "";
   const hint = document.createElement("p");
   hint.className = "exercise-log-hint";
-  hint.textContent = "Enter total weight used per rep, not weight per side.";
+  hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side.";
   container.append(hint);
   exerciseRows(activity).forEach((exercise) => {
     const savedLog = logs[exercise.exercise_id] || {};
@@ -1522,6 +1677,27 @@ function appendExerciseLogControls(row, activity, exercise) {
   row.append(...controls.elements);
   controls.updateTotal();
   if (draft) setAutosaveStatus(controls.status, "Draft", "is-saving");
+  if (activity.date === todayKey()
+      && !controls.suggestionState?.pending
+      && exerciseLogFieldsComplete(savedLog, exerciseLogMode(exercise.title, exercise.logMode))) {
+    const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
+    const attemptKey = autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id);
+    if (checkbox && !checkbox.checked
+        && !readExerciseUnchecked(activity.activity_id, exercise.exercise_id)
+        && !dateRefreshInProgress
+        && !autoCompleteFailed.has(attemptKey)
+        && !autoCompleteInFlight.has(attemptKey)) {
+      writeExerciseUnchecked(activity.activity_id, exercise.exercise_id, false);
+      checkbox.checked = true;
+      setExerciseCheckboxes(activity.activity_id, exercise.exercise_id, true);
+      void persistExerciseAutoComplete(activity.activity_id, exercise.exercise_id).then((saved) => {
+        if (saved === false) {
+          checkbox.checked = false;
+          setExerciseCheckboxes(activity.activity_id, exercise.exercise_id, false);
+        }
+      });
+    }
+  }
   return controls;
 }
 
@@ -1737,7 +1913,7 @@ function renderActivity(activity, options = {}) {
   if (hasLoggableSubtask) {
     const hint = document.createElement("p");
     hint.className = "exercise-log-hint";
-    hint.textContent = "Enter total weight used per rep, not weight per side.";
+    hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side.";
     subtaskList.append(hint);
   }
   (activity.subtasks || []).forEach((subtask) => {
@@ -1833,6 +2009,7 @@ function renderActivity(activity, options = {}) {
     const checkbox = event.target.closest("[data-subtask-id]");
     if (!checkbox) return;
     checkbox.dataset.userEdited = "true";
+    writeExerciseUnchecked(activity.activity_id, checkbox.dataset.subtaskId, !checkbox.checked);
     await flushActiveAutosaves();
     const submitted = checkbox.checked;
     await updateActivity(activity.activity_id, {
@@ -2919,7 +3096,8 @@ function rememberActivitySnapshot(snapshot) {
   state.data = next;
 }
 
-async function updateActivity(activityId, payload) {
+async function updateActivity(activityId, payload, options = {}) {
+  const { rerender = true } = options;
   const pending = { activityId, payload };
   pendingActivityWrites.push(pending);
   try {
@@ -2929,8 +3107,11 @@ async function updateActivity(activityId, payload) {
     });
     const index = pendingActivityWrites.indexOf(pending);
     if (index >= 0) pendingActivityWrites.splice(index, 1);
-    publishServerState(next);
-    await refreshCoachSummary();
+    publishServerState(next, { rerender });
+    const summaryPromise = refreshCoachSummary();
+    if (rerender) await summaryPromise;
+    else summaryPromise.catch(() => {});
+    return true;
   } catch (error) {
     const index = pendingActivityWrites.indexOf(pending);
     if (index >= 0) pendingActivityWrites.splice(index, 1);
@@ -2942,6 +3123,7 @@ async function updateActivity(activityId, payload) {
       state.data = next;
       render();
     }
+    return false;
   }
 }
 

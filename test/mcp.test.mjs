@@ -68,6 +68,8 @@ test("Coach Loop MCP lists tools and can read the coach summary", async () => {
     assert.ok(names.includes("upsert_coaching_memories"));
     assert.ok(names.includes("remove_coaching_memory"));
     assert.ok(names.includes("save_exercise_log"));
+    assert.match(tools.tools.find((tool) => tool.name === "save_exercise_log").description, /per-side/);
+    assert.match(tools.tools.find((tool) => tool.name === "import_weekly_plan").description, /reps per side/);
     assert.equal(tools.tools.find((tool) => tool.name === "get_coaching_memories").annotations.readOnlyHint, true);
     assert.equal(tools.tools.find((tool) => tool.name === "upsert_coaching_memories").annotations.destructiveHint, false);
     assert.equal(tools.tools.find((tool) => tool.name === "remove_coaching_memory").annotations.destructiveHint, true);

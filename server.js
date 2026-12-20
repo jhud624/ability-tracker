@@ -1,6 +1,6 @@
 const { buildRunPlanFromState } = require("./run-plan");
 const learning = require("./coaching");
-const { resolveExerciseLogMode, normalizeProgression } = require("./exercise-guidance");
+const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps } = require("./exercise-guidance");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -2346,7 +2346,10 @@ function createCoachSummary(store) {
     Object.entries(activity.exercise_logs || {}).forEach(([exerciseId, log]) => {
       const total = exerciseVolume(log);
       const duration = formatExerciseDuration(log);
-      if (total) lines.push(`  - ${log.title || exerciseId}: ${log.weight_lbs} lb x ${log.sets} x ${log.reps} = ${total} lb`);
+      const subtask = (activity.subtasks || []).find((item) => item.subtask_id === exerciseId);
+      const sideTitle = [subtask?.title, log.title].filter(Boolean).join(" ");
+      const repsText = isUnilateralExercise(sideTitle) ? formatLoggedReps(log.reps, sideTitle) : log.reps;
+      if (total) lines.push(`  - ${log.title || exerciseId}: ${log.weight_lbs} lb x ${log.sets} x ${repsText} = ${total} lb`);
       else if (duration) lines.push(`  - ${log.title || exerciseId}: ${duration}`);
     });
     activity.actuals.forEach((actual) => {

@@ -143,6 +143,16 @@ test("today card uses check rows, a collapsed round line, suggestions, and an in
       activity.exercise_logs = { ...(activity.exercise_logs || {}), [payload.exercise_id]: payload };
       return respond(200, state);
     }
+    if (method === "PATCH" && url.includes("/api/activities/")) {
+      const payload = JSON.parse(body);
+      const activity = state.active_plan.activities.find((item) => item.activity_id === "today");
+      activity.completion = {
+        ...(activity.completion || { completed: false }),
+        subtasks: { ...(activity.completion?.subtasks || {}) }
+      };
+      if (payload.subtask_id) activity.completion.subtasks[payload.subtask_id] = Boolean(payload.completed);
+      return respond(200, state);
+    }
     return respond(500, { error: "synthetic test does not save this write" });
   };
   for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
@@ -286,6 +296,7 @@ test("changing the movement discards an unaccepted suggestion instead of saving 
     if (url.includes("/api/state")) return respond(200, state);
     if (url.includes("/api/coach-summary")) return respond(200, { summary_text: "Synthetic summary" });
     if (method === "POST" && url.includes("/exercise-log")) return respond(200, state);
+    if (method === "PATCH" && url.includes("/api/activities/")) return respond(200, state);
     return respond(500, { error: "synthetic test does not save this write" });
   };
   for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
@@ -358,6 +369,16 @@ test("a saved dumbbell curl stays selected on a barbell curl prescription", asyn
     if (url.includes("/api/state")) return respond(200, state);
     if (url.includes("/api/coach-summary")) return respond(200, { summary_text: "Synthetic summary" });
     if (method === "POST" && url.includes("/exercise-log")) return respond(200, state);
+    if (method === "PATCH" && url.includes("/api/activities/")) {
+      const payload = JSON.parse(body);
+      const activity = state.active_plan.activities[0];
+      activity.completion = {
+        ...(activity.completion || { completed: false }),
+        subtasks: { ...(activity.completion?.subtasks || {}) }
+      };
+      if (payload.subtask_id) activity.completion.subtasks[payload.subtask_id] = Boolean(payload.completed);
+      return respond(200, state);
+    }
     return respond(500, { error: "synthetic test does not save this write" });
   };
   for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {

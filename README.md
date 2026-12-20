@@ -222,12 +222,14 @@ Weekly plans are treated as complete planning contracts:
 
 Subtasks may be plain strings or objects. The optional `log_mode` (also accepted as `tracking`) controls which logging fields the app shows for that exercise and overrides the title-based heuristic:
 
-- `strength` — total lb / sets / reps
+- `strength` — total lb / sets / reps. Unilateral or sided movements show **reps / side** (or reps / leg, reps / arm) and store the logged reps as the per-side count.
 - `timed` — time (min/sec) + rounds
 - `loaded-timed` — time + total lb + rounds
 - `check` — checkbox only, no logging fields
 
 Without `log_mode`, a `3x10`-style prescription is strength and sled, carry, farmer, or weighted-vest work is loaded-timed, including inside a warm-up title. Other warm-ups, cool-downs, and unloaded timed mobility (stretches, circles, backward walking, and similar drills) are checkbox rows. Other timed work, such as a plank, stays timed. Set `log_mode` when a warm-up or stretch should actually be logged.
+
+For step-ups, split squats, lunges, dead bugs, bird-dogs, and other sided work, write the prescription as reps per side or per leg. Logged volume stays `total lb x sets x reps`, using the reps entered in that field.
 
 Optional `progression` on a subtask is `up`, `hold`, or `down`. It sets that exercise's load arrow. Omit it and Coach Loop compares the last logged session for the same movement with the rep range, RPE target, difficulty, and back-pain feedback.
 

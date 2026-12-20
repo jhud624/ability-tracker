@@ -6,7 +6,7 @@ export const weeklySubtaskSchema = z.union([
   z.string().min(1),
   z.object({
     subtask_id: z.string().optional(),
-    title: z.string().min(1),
+    title: z.string().min(1).describe("Movement prescription. For unilateral or sided work, write reps per side, per leg, or per arm, such as 'Step-ups — 2 sets of 8 reps per leg'."),
     kind: z.string().optional(),
     notes: z.string().optional(),
     log_mode: z.enum(["strength", "timed", "loaded-timed", "check"]).optional(),
@@ -367,7 +367,7 @@ export function createCoachLoopMcpServer({ apiUrl, apiToken } = {}) {
     "import_weekly_plan",
     {
       title: "Import weekly plan",
-      description: "Import and activate a complete ChatGPT-generated weekly plan JSON object. Every activity needs movement-level subtasks except runs, weighted-vest work, rest, and other general activity, which log at the activity level and take an empty subtasks array. References are source catalogs and never expand into exercise rows. Warm-ups, cool-downs, and unloaded timed mobility default to log_mode check. A sets-x-reps prescription or loaded carry still logs, and an explicit log_mode always wins. Optional subtask progression (up, hold, or down) overrides the load arrow. For an existing week, included dates are merged and untouched dates are preserved. Read planning context first. Include coaching_review describing each current memory version applied or excepted, and reconcile run changes with the peak target. Report the returned receipt and unresolved conflicts.",
+      description: "Import and activate a complete ChatGPT-generated weekly plan JSON object. Every activity needs movement-level subtasks except runs, weighted-vest work, rest, and other general activity, which log at the activity level and take an empty subtasks array. References are source catalogs and never expand into exercise rows. Warm-ups, cool-downs, and unloaded timed mobility default to log_mode check. A sets-x-reps prescription or loaded carry still logs, and an explicit log_mode always wins. For unilateral or sided movements, prescribe reps per side, per leg, or per arm; the app labels those rows REPS / SIDE and stores the logged reps as per-side. Optional subtask progression (up, hold, or down) overrides the load arrow. For an existing week, included dates are merged and untouched dates are preserved. Read planning context first. Include coaching_review describing each current memory version applied or excepted, and reconcile run changes with the peak target. Report the returned receipt and unresolved conflicts.",
       inputSchema: {
         plan: weeklyPlanSchema.describe("Weekly plan JSON with week_start_date, goals, and activities. Each activity needs date, title, type, and subtasks; IDs, targets, equipment, and references are optional and filled in server-side.")
       }
@@ -382,7 +382,7 @@ export function createCoachLoopMcpServer({ apiUrl, apiToken } = {}) {
     "update_day_plan",
     {
       title: "Update one day of the current plan",
-      description: "Replace only one date's activities in the active weekly plan without overwriting the rest of the week. Every activity needs movement-level subtasks except runs, weighted-vest work, rest, and other general activity, which take an empty subtasks array. References do not expand into exercise rows. The date must fall inside the active plan week. Use this for schedule changes, swaps, or day-specific edits.",
+      description: "Replace only one date's activities in the active weekly plan without overwriting the rest of the week. Every activity needs movement-level subtasks except runs, weighted-vest work, rest, and other general activity, which take an empty subtasks array. References do not expand into exercise rows. For unilateral or sided movements, prescribe reps per side, per leg, or per arm. The date must fall inside the active plan week. Use this for schedule changes, swaps, or day-specific edits.",
       inputSchema: {
         date: z.string().describe("YYYY-MM-DD date to replace in the current active plan."),
         activities: z.array(weeklyActivitySchema.omit({ date: true }).extend({
@@ -640,14 +640,14 @@ export function createCoachLoopMcpServer({ apiUrl, apiToken } = {}) {
     "save_exercise_log",
     {
       title: "Save exercise log",
-      description: "Save weight, sets, and reps for one exercise within a planned activity. The app calculates total weight moved as weight_lbs x sets x reps.",
+      description: "Save weight, sets, and reps for one exercise within a planned activity. weight_lbs is total load per rep, not per side. For unilateral or sided movements, reps is the per-side count. The app calculates total weight moved as weight_lbs x sets x reps, using that logged rep count.",
       inputSchema: {
         activity_id: z.string(),
         exercise_id: z.string().describe("Use the subtask_id for a subtask exercise, or activity for an activity-level exercise."),
         title: z.string().optional(),
-        weight_lbs: z.number().min(0).max(2000).optional(),
+        weight_lbs: z.number().min(0).max(2000).optional().describe("Total weight used per rep, including both sides or both dumbbells."),
         sets: z.number().min(0).max(200).optional(),
-        reps: z.number().min(0).max(1000).optional()
+        reps: z.number().min(0).max(1000).optional().describe("Reps per set. For sided exercises, enter reps per side, per leg, or per arm.")
       }
     },
     async ({ activity_id, ...log }) => asText(await request(`/api/activities/${encodeURIComponent(activity_id)}/exercise-log`, {
