@@ -962,7 +962,10 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   const mode = exerciseLogMode(prescriptionTitle, exercise.logMode);
   const prescription = parseSetRepPrescription(prescriptionTitle);
   const repRange = parseRepRange(prescriptionTitle);
-  const sideTitle = [prescriptionTitle, selectedTitle, exercise.title].filter(Boolean).join(" ");
+  const sideTitle = sidednessTitle({
+    prescriptionTitle,
+    selectedTitle: loggedTitle || selectedTitle
+  });
   const unilateral = isUnilateralExercise(sideTitle);
   const repsLabel = unilateralRepsLabel(sideTitle);
   const weightValue = suggestedFieldValue(log.weight_lbs, prefill?.weight_lbs);
@@ -1088,7 +1091,10 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     }
     last.textContent = lastExerciseLogText(
       lastExerciseLogFor(activity, { ...exercise, title: current.title }),
-      [prescriptionTitle, current.title, selectedTitle].filter(Boolean).join(" ")
+      sidednessTitle({
+        prescriptionTitle,
+        selectedTitle: current.title || selectedTitle
+      })
     );
   }
 
@@ -1636,7 +1642,7 @@ function renderExerciseLogs(activity, container) {
   container.innerHTML = "";
   const hint = document.createElement("p");
   hint.className = "exercise-log-hint";
-  hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side.";
+  hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side, arm, or leg.";
   container.append(hint);
   exerciseRows(activity).forEach((exercise) => {
     const savedLog = logs[exercise.exercise_id] || {};
@@ -1913,7 +1919,7 @@ function renderActivity(activity, options = {}) {
   if (hasLoggableSubtask) {
     const hint = document.createElement("p");
     hint.className = "exercise-log-hint";
-    hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side.";
+    hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side, arm, or leg.";
     subtaskList.append(hint);
   }
   (activity.subtasks || []).forEach((subtask) => {

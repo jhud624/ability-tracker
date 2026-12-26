@@ -1911,8 +1911,8 @@ h1 { max-width: none; margin-bottom: 2px; font-size: 22px; line-height: 1.1; }
 .exercise-swap-label { flex: 2 1 200px; }
 .field-weight { flex: 1 1 84px; }
 .field-sets, .field-reps { flex: 1 1 58px; }
-.field-reps.is-unilateral { flex: 1 1 72px; }
-.field-reps.is-unilateral { letter-spacing: 0.04em; }
+.field-reps { white-space: nowrap; }
+.field-reps.is-unilateral { flex: 1 1 72px; letter-spacing: 0.03em; }
 .duration-field { flex: 2 1 150px; }
 .exercise-total { flex: 0 1 auto; }
 .exercise-last { flex: 1 1 130px; }

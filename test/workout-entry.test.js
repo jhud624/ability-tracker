@@ -63,11 +63,13 @@ function pageState() {
           completion: { completed: true, subtasks: {} },
           subtasks: [
             { subtask_id: "prev-steps", title: "Step-ups — 2 sets of 8 reps per leg, bodyweight or light dumbbells" },
-            { subtask_id: "prev-squat", title: "Barbell back squat — 3 sets of 8 reps" }
+            { subtask_id: "prev-squat", title: "Barbell back squat — 3 sets of 8 reps" },
+            { subtask_id: "prev-hammer", title: "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb" }
           ],
           exercise_logs: {
             "prev-steps": { exercise_id: "prev-steps", title: "Step-ups", weight_lbs: 70, sets: 2, reps: 10, updated_at: "2026-12-02T12:38:29Z" },
-            "prev-squat": { exercise_id: "prev-squat", title: "Back squat", weight_lbs: 135, sets: 3, reps: 8, updated_at: "2026-12-02T12:00:00Z" }
+            "prev-squat": { exercise_id: "prev-squat", title: "Back squat", weight_lbs: 135, sets: 3, reps: 8, updated_at: "2026-12-02T12:00:00Z" },
+            "prev-hammer": { exercise_id: "prev-hammer", title: "Seated hammer curl", weight_lbs: 35, sets: 3, reps: 15, updated_at: "2026-12-02T12:40:00Z" }
           }
         },
         {
@@ -78,12 +80,19 @@ function pageState() {
           required_or_optional: "optional",
           completion: { completed: false, subtasks: {} },
           exercise_logs: {
-            deadbug: { exercise_id: "deadbug", title: "Dead bug", weight_lbs: 30, sets: 2, reps: 10, updated_at: "2026-12-20T13:30:09Z" }
+            deadbug: { exercise_id: "deadbug", title: "Dead bug", weight_lbs: 30, sets: 2, reps: 10, updated_at: "2026-12-20T13:30:09Z" },
+            hammer: { exercise_id: "hammer", title: "Seated hammer curl", weight_lbs: 35, sets: 3, reps: 15, updated_at: "2026-12-20T13:40:00Z" }
           },
           subtasks: [
             { subtask_id: "squat", title: "Barbell back squat — 3 sets of 8 reps", log_mode: "strength" },
             { subtask_id: "deadbug", title: "Dead bug — 2 between-set bouts of 5 slow reps per side", log_mode: "strength" },
             { subtask_id: "steps", title: "Step-ups — 2 sets of 8 reps per leg, bodyweight, low box", log_mode: "strength" },
+            { subtask_id: "hammer", title: "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb", log_mode: "strength" },
+            { subtask_id: "curl", title: "Seated biceps curl — 2 sets of 10 reps at about 65 lb", log_mode: "strength" },
+            { subtask_id: "lateral", title: "Lateral raise — 2 sets of 12 reps", log_mode: "strength" },
+            { subtask_id: "trap3", title: "Trap-3 raise — 2 between-set bouts of 8-10 light reps per side", log_mode: "strength" },
+            { subtask_id: "row", title: "T-bar row (rack landmine) or chest-supported dumbbell row — 2 sets of 8-10 reps", log_mode: "strength" },
+            { subtask_id: "dips", title: "Bench dips — 2 sets of 8 bodyweight reps", log_mode: "strength" },
             { subtask_id: "plank", title: "Plank hold", log_mode: "timed" }
           ]
         }
@@ -210,6 +219,29 @@ test("sided exercises label reps per side and keep last-session prefill", async 
     assert.equal(steps.querySelector("input[name='reps']").placeholder, "8");
     assert.match(steps.querySelector(".exercise-total").textContent, /1,400 lb/);
     assert.equal(steps.querySelector(".suggestion-use").hidden, false);
+
+    const hammer = row(document, "Seated hammer curl");
+    assert.equal(hammer.querySelector(".field-reps").childNodes[0].textContent, "reps / arm");
+    assert.match(hammer.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per arm/);
+    assert.equal(hammer.querySelector("input[name='reps']").placeholder, "10-12");
+    assert.match(hammer.querySelector(".exercise-total").title, /reps per arm/);
+    assert.match(hammer.querySelector(".exercise-last").textContent, /15 reps\/arm/);
+
+    const biceps = row(document, "Seated biceps curl");
+    assert.equal(biceps.querySelector(".field-reps").childNodes[0].textContent, "reps / arm");
+    assert.equal(biceps.querySelector("input[name='reps']").placeholder, "10");
+
+    const lateral = row(document, "Lateral raise");
+    assert.equal(lateral.querySelector(".field-reps").childNodes[0].textContent, "reps / arm");
+
+    const trap3 = row(document, "Trap-3 raise");
+    assert.equal(trap3.querySelector(".field-reps").childNodes[0].textContent, "reps / side");
+
+    const tbar = row(document, "T-bar row");
+    assert.equal(tbar.querySelector(".field-reps").childNodes[0].textContent, "reps");
+
+    const dips = row(document, "Bench dips");
+    assert.equal(dips.querySelector(".field-reps").childNodes[0].textContent, "reps");
 
     assert.match(document.querySelector("#today-list .exercise-log-hint").textContent, /reps per side/);
     await waitFor(() => row(document, "Dead bug").querySelector("input[type='checkbox']").checked === true);
