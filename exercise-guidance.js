@@ -174,10 +174,11 @@ function isNamedArmRepMovement(title) {
   }
   if (/\b(?:(?:single|one)[-\s]?arm\s+)?(?:dumbbell|db)\s+rows?\b/i.test(text)) return true;
   if (/\bchest[-\s]?supported\s+(?:dumbbell|db)\s+rows?\b/i.test(text)) return true;
-  if (/\b(?:trap[-\s]?3(?:\s+raises?)?|lower[-\s]?trap\s+raises?|y[-\s]?raises?|lateral\s+raises?|side\s+raises?|rear[-\s]?delt(?:oid)?\s+raises?|(?:triceps\s+)?kickbacks?)\b/i.test(text)) {
+  if (/\b(?:trap[-\s]?3(?:\s+raises?)?|lower[-\s]?trap\s+raises?|y[-\s]?raises?|lateral\s+raises?|side\s+raises?|rear[-\s]?delt(?:oid)?\s+raises?)\b/i.test(text)) {
     return true;
   }
-  return false;
+  if (/\b(?:glute|hip|donkey|leg)\s+kickbacks?\b/i.test(text)) return false;
+  return /\b(?:triceps|dumbbell|db)\s+kickbacks?\b/i.test(text);
 }
 
 function isNamedUnilateralMovement(title) {

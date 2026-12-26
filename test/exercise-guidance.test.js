@@ -221,7 +221,9 @@ test("two-arm dumbbell and raise work is labeled per arm even without per-side w
     "Single-arm dumbbell row",
     "Trap-3 raise",
     "Lateral raise 3x12-20",
-    "One-arm Y raise"
+    "One-arm Y raise",
+    "Triceps kickback",
+    "Dumbbell kickback"
   ];
   for (const title of perArm) {
     assert.equal(isUnilateralExercise(title), true, title);
@@ -254,7 +256,12 @@ test("bilateral barbell, machine, and bodyweight moves keep plain reps", () => {
     "Tibialis raise — 2 between-set bouts of 15 reps",
     "Calf raise 2x15",
     "Triceps pressdown — 2 sets of 10-12 reps",
-    "Curl — 3x10"
+    "Curl — 3x10",
+    "Glute kickback — 3x12",
+    "Cable glute kickbacks — 3x12",
+    "Donkey kickback",
+    "Hip kickback",
+    "Kickback"
   ];
   for (const title of plain) {
     assert.equal(isUnilateralExercise(title), false, title);
