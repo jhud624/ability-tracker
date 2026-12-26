@@ -2341,3 +2341,64 @@ input, select, textarea { min-width: 0; max-width: 100%; }
   .exercise-entry-row .exercise-fields > .field-reps,
   .exercise-log-row .exercise-fields > .field-reps { grid-column: 3; }
 }
+
+/* ---------- Compact Today exercise cards ----------
+   Unused last-time / suggestion rows collapse instead of reserving empty
+   height. Field controls stay 44px so they remain easy to tap. */
+#today-list .activity-card { padding: 12px; }
+#today-list .subtask-list { gap: 6px; margin-top: 8px; }
+#today-list .exercise-log-hint { line-height: 1.3; }
+#today-list .exercise-entry-row,
+#today-list .exercise-log-row {
+  padding: 8px;
+  gap: 5px 8px;
+}
+#today-list .exercise-entry-row .subtask-title,
+#today-list .exercise-log-title {
+  line-height: 1.2;
+}
+#today-list .exercise-fields { gap: 5px 8px; }
+#today-list .exercise-entry-row label,
+#today-list .exercise-log-row label { gap: 3px; }
+#today-list .exercise-fields input,
+#today-list .exercise-fields select {
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+}
+#today-list .exercise-log-meta {
+  gap: 4px 8px;
+  min-height: 0;
+}
+#today-list .exercise-log-meta:not(:has(.exercise-last:not(:empty))) {
+  grid-template-areas: "total use status";
+}
+#today-list .exercise-log-meta .exercise-total,
+#today-list .exercise-log-meta .autosave-status {
+  min-height: 22px;
+  height: auto;
+  max-height: none;
+}
+#today-list .exercise-log-meta .suggestion-use {
+  min-height: 32px;
+  height: 32px;
+  max-height: 32px;
+}
+#today-list .exercise-log-meta .exercise-last {
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  line-height: 1.25;
+}
+#today-list .exercise-log-meta .exercise-last:empty { display: none; }
+#today-list .exercise-log-meta .exercise-total:empty { display: none; }
+#today-list .round-structure { margin-top: 8px; }
+#today-list .feedback-grid { margin-top: 10px; padding-top: 10px; }
+
+@media (max-width: 620px) {
+  #today-list .activity-card { padding: 10px; }
+  #today-list .exercise-entry-row,
+  #today-list .exercise-log-row { padding: 7px; gap: 4px 7px; }
+  #today-list .subtask-list { gap: 5px; margin-top: 8px; }
+  #today-list .exercise-fields { gap: 4px 7px; }
+}
