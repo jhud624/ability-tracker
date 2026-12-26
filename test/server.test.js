@@ -2269,6 +2269,37 @@ test("createCoachSummary labels sided exercise reps as per side", () => {
   assert.match(summary.summary_text, /20 lb x 2 x 6 reps\/side = 240 lb/);
 });
 
+test("createCoachSummary labels hammer curl and lateral raise reps as per arm", () => {
+  const store = createDefaultState(new Date("2026-06-19T12:00:00"));
+  const activity = store.plans[0].activities.find((item) => item.subtasks.some((subtask) => /hammer curl/i.test(subtask.title)));
+  const hammer = activity.subtasks.find((subtask) => /hammer curl/i.test(subtask.title));
+  const lateral = activity.subtasks.find((subtask) => /lateral raise/i.test(subtask.title));
+  store.exercise_logs = {
+    [activity.activity_id]: {
+      [hammer.subtask_id]: {
+        exercise_id: hammer.subtask_id,
+        title: "Hammer curl",
+        weight_lbs: 35,
+        sets: 2,
+        reps: 12,
+        total_weight_lbs: 840
+      },
+      [lateral.subtask_id]: {
+        exercise_id: lateral.subtask_id,
+        title: "Lateral raise",
+        weight_lbs: 20,
+        sets: 2,
+        reps: 15,
+        total_weight_lbs: 600
+      }
+    }
+  };
+
+  const summary = createCoachSummary(store);
+  assert.match(summary.summary_text, /35 lb x 2 x 12 reps\/arm = 840 lb/);
+  assert.match(summary.summary_text, /20 lb x 2 x 15 reps\/arm = 600 lb/);
+});
+
 test("createStreak uses logged dates instead of planned dates", () => {
   const store = createDefaultState(new Date("2026-06-19T12:00:00"));
   const [first, second] = store.plans[0].activities;

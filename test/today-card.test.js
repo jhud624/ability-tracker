@@ -394,6 +394,8 @@ test("a saved dumbbell curl stays selected on a barbell curl prescription", asyn
     assert.equal(row.querySelector("input[name='reps']").value, "10");
     assert.equal(row.querySelector("input[name='sets']").placeholder, "3");
     assert.equal(row.querySelector("input[name='reps']").placeholder, "10");
+    assert.equal(row.querySelector(".field-reps").childNodes[0].textContent, "reps / arm");
+    assert.match(row.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per arm/);
     row.querySelector("input[name='weight_lbs']").dispatchEvent(new window.Event("blur", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     const posts = calls.filter((call) => call.method === "POST" && call.url.includes("/exercise-log"));

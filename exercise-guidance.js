@@ -147,13 +147,59 @@ function parseRepRange(title) {
   return null;
 }
 
+function hasExplicitSidedLanguage(title) {
+  const text = String(title || "");
+  return /\b(?:per|each|every)\s+(?:side|leg|arm|foot|hand)\b/i.test(text)
+    || /\b(?:left|right)\s+(?:side|leg|arm)\b/i.test(text);
+}
+
+function movementAlternatives(title) {
+  const base = baseExerciseTitle(stripSessionLeadIn(title));
+  return base.split(/\s+or\s+/i).map((part) => part.trim()).filter(Boolean);
+}
+
+function isBilateralCurlTitle(title) {
+  const text = String(title || "");
+  if (/\b(?:mcgill\s+)?curl[-\s]?ups?\b/i.test(text) || /\bleg\s+curls?\b/i.test(text)) return true;
+  return /\b(?:barbell|ez[-\s]?bar|cable|machine)\b/i.test(text)
+    && /\bcurls?\b/i.test(text)
+    && !/\b(?:dumbbell|db)\b/i.test(text);
+}
+
+function isNamedArmRepMovement(title) {
+  const text = String(title || "");
+  if (!text.trim() || isBilateralCurlTitle(text)) return false;
+  if (/\b(?:hammer\s+curls?|(?:dumbbell|db)\s+curls?|alternating\s+curls?|concentration\s+curls?|incline\s+(?:dumbbell\s+|db\s+)?curls?|seated\s+(?:dumbbell\s+)?(?:biceps\s+|hammer\s+)?curls?|biceps\s+curls?|neutral[-\s]?grip\s+curls?)\b/i.test(text)) {
+    return true;
+  }
+  if (/\b(?:(?:single|one)[-\s]?arm\s+)?(?:dumbbell|db)\s+rows?\b/i.test(text)) return true;
+  if (/\bchest[-\s]?supported\s+(?:dumbbell|db)\s+rows?\b/i.test(text)) return true;
+  if (/\b(?:trap[-\s]?3(?:\s+raises?)?|lower[-\s]?trap\s+raises?|y[-\s]?raises?|lateral\s+raises?|side\s+raises?|rear[-\s]?delt(?:oid)?\s+raises?)\b/i.test(text)) {
+    return true;
+  }
+  if (/\b(?:glute|hip|donkey|leg)\s+kickbacks?\b/i.test(text)) return false;
+  return /\b(?:triceps|dumbbell|db)\s+kickbacks?\b/i.test(text);
+}
+
+function isNamedUnilateralMovement(title) {
+  const text = String(title || "");
+  if (!text.trim()) return false;
+  if (/\b(?:unilateral|single[-\s]?leg|single[-\s]?arm|one[-\s]?arm|one[-\s]?leg|pistols?)\b/i.test(text)) return true;
+  if (/\b(?:split\s+squats?|lunges?|step[-\s]?ups?|bulgarian|rear[-\s]?foot\s+elevated|bird[-\s]?dogs?|dead\s?bugs?|suitcase(?:\s+carr(?:y|ies))?|side\s+planks?|copenhagen|pallof)\b/i.test(text)) {
+    return true;
+  }
+  return isNamedArmRepMovement(text);
+}
+
 function isUnilateralExercise(title) {
   const text = String(title || "");
   if (!text.trim()) return false;
-  if (/\b(?:per|each|every)\s+(?:side|leg|arm|foot|hand)\b/i.test(text)) return true;
-  if (/\b(?:left|right)\s+(?:side|leg|arm)\b/i.test(text)) return true;
-  if (/\b(?:unilateral|single[-\s]?leg|single[-\s]?arm|one[-\s]?arm|one[-\s]?leg|pistols?)\b/i.test(text)) return true;
-  return /\b(?:split\s+squats?|lunges?|step[-\s]?ups?|bulgarian|rear[-\s]?foot\s+elevated|bird[-\s]?dogs?|dead\s?bugs?|suitcase(?:\s+carr(?:y|ies))?|side\s+planks?|copenhagen|pallof)\b/i.test(text);
+  if (hasExplicitSidedLanguage(text)) return true;
+  const alternatives = movementAlternatives(text);
+  // "T-bar row or chest-supported dumbbell row" stays bilateral until the
+  // logged movement is the dumbbell-row alternative.
+  if (alternatives.length > 1) return alternatives.every((clause) => isNamedUnilateralMovement(clause));
+  return isNamedUnilateralMovement(text);
 }
 
 function unilateralSideUnit(title) {
@@ -164,7 +210,32 @@ function unilateralSideUnit(title) {
   if (/\b(?:per|each|every)\s+arms?\b/i.test(text) || /\b(?:single|one)[-\s]?arm\b/i.test(text)) {
     return "arm";
   }
+  if (/\b(?:per|each|every)\s+sides?\b/i.test(text)) return "side";
+  const alternatives = movementAlternatives(text);
+  if (alternatives.length > 1) {
+    if (alternatives.every((clause) => isNamedArmRepMovement(clause))) return "arm";
+  } else if (isNamedArmRepMovement(text)) {
+    return "arm";
+  }
   return "side";
+}
+
+function movementTitleKey(title) {
+  return normalizeIdentityText(baseExerciseTitle(stripSessionLeadIn(title)));
+}
+
+// Judge the movement actually being logged. A swapped selector title wins over
+// the prescription name, while "per side" language stays attached when the
+// selected movement is still the prescribed one.
+function sidednessTitle({ prescriptionTitle, selectedTitle } = {}) {
+  const prescribed = String(prescriptionTitle || "").trim();
+  const selected = String(selectedTitle || "").trim();
+  if (!selected) return prescribed;
+  if (!prescribed) return selected;
+  if (movementTitleKey(selected) === movementTitleKey(prescribed)) {
+    return `${prescribed} ${selected}`.trim();
+  }
+  return selected;
 }
 
 function unilateralRepsLabel(title) {
@@ -325,6 +396,7 @@ if (typeof module !== "undefined" && module.exports) {
     unilateralRepsLabel,
     formatLoggedReps,
     exerciseVolumeFormulaText,
+    sidednessTitle,
     prefillFromLog,
     previousStrengthSession,
     progressionCue,

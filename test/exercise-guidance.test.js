@@ -10,7 +10,10 @@ const {
   parseRepRange,
   isUnilateralExercise,
   unilateralRepsLabel,
-  formatLoggedReps
+  unilateralSideUnit,
+  formatLoggedReps,
+  sidednessTitle,
+  exerciseVolumeFormulaText
 } = require("../exercise-guidance");
 
 test("check mode is the default for warm-ups, cool-downs, and unloaded mobility", () => {
@@ -200,4 +203,107 @@ test("sided prescriptions are detected and labeled as per-side reps", () => {
   assert.deepEqual(parseRepRange("Dead bug — 2 between-set bouts of 5 slow reps per side"), { min: 5, max: 5 });
   assert.deepEqual(parseRepRange("Step-ups — 2 sets of 8 reps per leg, bodyweight, low box"), { min: 8, max: 8 });
   assert.deepEqual(parseRepRange("Bird-dog — 2 rounds of 5 controlled reps per side"), { min: 5, max: 5 });
+});
+
+test("two-arm dumbbell and raise work is labeled per arm even without per-side wording", () => {
+  const perArm = [
+    "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb",
+    "Hammer curl 3x10-15",
+    "Seated biceps curl — 2 sets of 10 reps at about 65 lb",
+    "Biceps curl 3x10-15",
+    "Dumbbell curl",
+    "Alternating curl — 3x10",
+    "Incline dumbbell curl",
+    "Neutral-grip curl",
+    "Concentration curl",
+    "Dumbbell row",
+    "Chest-supported dumbbell row",
+    "Single-arm dumbbell row",
+    "Trap-3 raise",
+    "Lateral raise 3x12-20",
+    "One-arm Y raise",
+    "Triceps kickback",
+    "Dumbbell kickback"
+  ];
+  for (const title of perArm) {
+    assert.equal(isUnilateralExercise(title), true, title);
+    assert.equal(unilateralRepsLabel(title), "reps / arm", title);
+    assert.equal(unilateralSideUnit(title), "arm", title);
+    assert.equal(formatLoggedReps(12, title), "12 reps/arm", title);
+    assert.match(exerciseVolumeFormulaText(title), /reps per arm/, title);
+  }
+
+  assert.equal(unilateralRepsLabel("Trap-3 raise — 2 between-set bouts of 8-10 light reps per side"), "reps / side");
+  assert.equal(formatLoggedReps(8, "Trap-3 raise — 8-10 light reps per side"), "8 reps/side");
+});
+
+test("bilateral barbell, machine, and bodyweight moves keep plain reps", () => {
+  const plain = [
+    "Barbell back squat — 3 sets of 8 reps",
+    "Barbell bench press — 2 sets of 8-10 reps",
+    "Bench dips — 2 sets of 8 bodyweight reps",
+    "Pull-ups — 2 controlled sets of about 10 reps",
+    "T-bar row",
+    "T-bar row (rack landmine) or chest-supported dumbbell row — 2 sets of 8-10 reps at about 120 lb (T-bar)",
+    "Chest-supported row 3x10-12",
+    "Incline dumbbell press — 2 sets of 10 reps",
+    "Goblet squat — 2 sets of 10 reps at about 55 lb",
+    "Barbell curl — 3x10",
+    "EZ-bar curl",
+    "Cable curl",
+    "McGill curl-up 2x6",
+    "Leg curl 3x10",
+    "Tibialis raise — 2 between-set bouts of 15 reps",
+    "Calf raise 2x15",
+    "Triceps pressdown — 2 sets of 10-12 reps",
+    "Curl — 3x10",
+    "Glute kickback — 3x12",
+    "Cable glute kickbacks — 3x12",
+    "Donkey kickback",
+    "Hip kickback",
+    "Kickback"
+  ];
+  for (const title of plain) {
+    assert.equal(isUnilateralExercise(title), false, title);
+    assert.equal(unilateralRepsLabel(title), "reps", title);
+    assert.equal(formatLoggedReps(10, title), "10 reps", title);
+  }
+});
+
+test("sidedness follows the logged movement when a prescription lists a swap", () => {
+  assert.equal(
+    unilateralRepsLabel(sidednessTitle({
+      prescriptionTitle: "T-bar row (rack landmine) or chest-supported dumbbell row — 2 sets of 8-10 reps",
+      selectedTitle: "T-bar row (rack landmine) or chest-supported dumbbell row"
+    })),
+    "reps"
+  );
+  assert.equal(
+    unilateralRepsLabel(sidednessTitle({
+      prescriptionTitle: "T-bar row (rack landmine) or chest-supported dumbbell row — 2 sets of 8-10 reps",
+      selectedTitle: "Chest-supported dumbbell row"
+    })),
+    "reps / arm"
+  );
+  assert.equal(
+    unilateralRepsLabel(sidednessTitle({
+      prescriptionTitle: "Barbell curl — 3x10",
+      selectedTitle: "Dumbbell curl"
+    })),
+    "reps / arm"
+  );
+  assert.equal(
+    unilateralRepsLabel(sidednessTitle({
+      prescriptionTitle: "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb",
+      selectedTitle: "Seated hammer curl"
+    })),
+    "reps / arm"
+  );
+  assert.equal(
+    formatLoggedReps(15, sidednessTitle({
+      prescriptionTitle: "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb",
+      selectedTitle: "Seated hammer curl"
+    })),
+    "15 reps/arm"
+  );
 });
