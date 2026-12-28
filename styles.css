@@ -2377,63 +2377,163 @@ input, select, textarea { min-width: 0; max-width: 100%; }
   .exercise-log-row .exercise-fields > .field-reps { grid-column: 3; }
 }
 
-/* ---------- Compact Today exercise cards ----------
-   Unused last-time / suggestion rows collapse instead of reserving empty
-   height. Field controls stay 44px so they remain easy to tap. */
+/* ---------- Compact Today exercise cards ---------- */
 #today-list .activity-card { padding: 12px; }
-#today-list .subtask-list { gap: 6px; margin-top: 8px; }
+#today-list .subtask-list { gap: 5px; margin-top: 8px; }
 #today-list .exercise-log-hint { line-height: 1.3; }
 #today-list .exercise-entry-row,
 #today-list .exercise-log-row {
-  padding: 8px;
-  gap: 5px 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  gap: 4px;
 }
-#today-list .exercise-entry-row .subtask-title,
-#today-list .exercise-log-title {
-  line-height: 1.2;
+#today-list .exercise-entry-row {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
 }
-#today-list .exercise-fields { gap: 5px 8px; }
-#today-list .exercise-entry-row label,
-#today-list .exercise-log-row label { gap: 3px; }
-#today-list .exercise-fields input,
-#today-list .exercise-fields select {
-  height: 44px;
-  min-height: 44px;
-  max-height: 44px;
+#today-list .exercise-log-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title tools" "fields fields" "meta meta";
 }
-#today-list .exercise-log-meta {
-  gap: 4px 8px;
+#today-list .exercise-check {
+  grid-area: check;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+}
+#today-list .exercise-check input {
+  width: 21px;
+  height: 21px;
   min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
 }
-#today-list .exercise-log-meta:not(:has(.exercise-last:not(:empty))) {
-  grid-template-areas: "total use status";
+#today-list .exercise-swap-label {
+  grid-area: title;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 40px;
+  text-transform: none;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
 }
-#today-list .exercise-log-meta .exercise-total,
-#today-list .exercise-log-meta .autosave-status {
-  min-height: 22px;
-  height: auto;
-  max-height: none;
+#today-list .exercise-name {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.15;
+  font-weight: 850;
 }
-#today-list .exercise-log-meta .suggestion-use {
-  min-height: 32px;
-  height: 32px;
-  max-height: 32px;
+#today-list .exercise-swap-label:has(option + option) .exercise-name::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 4px 8px;
+  border: solid var(--blue);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }
-#today-list .exercise-log-meta .exercise-last {
-  min-height: 0;
-  height: auto;
-  max-height: none;
+#today-list .exercise-target {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1.25;
 }
+#today-list .exercise-swap-label select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 40px;
+  opacity: 0;
+  cursor: pointer;
+}
+#today-list .exercise-swap-label:focus-within {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+#today-list .exercise-tools { grid-area: tools; gap: 4px; }
+#today-list .lib-link {
+  width: 40px;
+  height: 40px;
+  flex-basis: 40px;
+  font-size: 16px;
+  color: var(--blue);
+}
+.movement-sheet .movement-prescription {
+  margin: 8px 0;
+  font-size: 14px;
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+
+/* Reserve a fixed width for the unit picker and share the remaining
+   space between the numeric inputs, with or without Use. */
+#today-list .exercise-fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+#today-list .exercise-fields label {
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-width: 40px;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+#today-list .exercise-fields select { flex: 0 0 68px; }
+#today-list .exercise-fields:has(select) { gap: 4px; }
+#today-list .exercise-fields input,
+#today-list .exercise-fields select,
+#today-list .suggestion-use {
+  height: 44px;
+  min-height: 44px;
+  padding: 6px;
+}
+#today-list .suggestion-use {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  border-radius: 2px;
+}
+#today-list .exercise-log-meta {
+  display: flex;
+  gap: 8px;
+  min-height: 18px;
+  white-space: nowrap;
+}
+#today-list .exercise-log-meta > span {
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+#today-list .exercise-log-meta .exercise-last { flex: 1 1 auto; }
 #today-list .exercise-log-meta .exercise-last:empty { display: none; }
-#today-list .exercise-log-meta .exercise-total:empty { display: none; }
+#today-list .exercise-log-meta .exercise-total {
+  flex: none;
+  border: 0;
+  font-weight: 800;
+}
+#today-list .exercise-log-meta .autosave-status { flex: none; }
 #today-list .round-structure { margin-top: 8px; }
 #today-list .feedback-grid { margin-top: 10px; padding-top: 10px; }
 
 @media (max-width: 620px) {
   #today-list .activity-card { padding: 10px; }
-  #today-list .exercise-entry-row,
-  #today-list .exercise-log-row { padding: 7px; gap: 4px 7px; }
-  #today-list .subtask-list { gap: 5px; margin-top: 8px; }
-  #today-list .exercise-fields { gap: 4px 7px; }
 }

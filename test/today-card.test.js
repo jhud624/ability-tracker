@@ -314,7 +314,11 @@ test("changing the movement discards an unaccepted suggestion instead of saving 
     await waitFor(() => document.querySelector("#today-list input[name='weight_lbs']")?.value === "30");
     const select = document.querySelector("#today-list select[name='title']");
     assert.equal(select.value, "Curl");
+    assert.ok(select.closest(".exercise-swap-label"));
+    assert.equal(select.closest(".exercise-fields"), null);
+    assert.match(select.getAttribute("aria-label"), /Swap exercise.*Curl/);
     assert.ok([...select.options].some((option) => option.value === "Hammer curl"));
+    select.focus();
     select.value = "Hammer curl";
     select.dispatchEvent(new window.Event("input", { bubbles: true }));
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -324,6 +328,14 @@ test("changing the movement discards an unaccepted suggestion instead of saving 
       .map((call) => JSON.parse(call.body));
     assert.ok(posts.every((post) => String(post.weight_lbs || "") !== "30"));
     assert.ok(posts.every((post) => String(post.reps || "") !== "10"));
+    assert.ok(posts.every((post) => post.title === "Hammer curl"));
+    const updated = document.querySelector("#today-list .exercise-entry-row");
+    assert.equal(updated.querySelector(".exercise-name").textContent, "Hammer curl");
+    assert.equal(updated.querySelector(".exercise-target").textContent, "3x10");
+    assert.equal(document.activeElement, updated.querySelector("select[name='title']"));
+    assert.ok([...document.activeElement.options].some((option) => option.value === "Curl"));
+    assert.match(updated.querySelector(".lib-link").getAttribute("aria-label"), /Hammer curl/);
+    assert.match(updated.querySelector("[type=checkbox]").getAttribute("aria-label"), /Hammer curl/);
     assert.equal(document.querySelector("#today-list input[type='checkbox']").checked, false);
   } finally {
     dom.window.close();
@@ -395,6 +407,7 @@ test("a saved dumbbell curl stays selected on a barbell curl prescription", asyn
     const { document } = window;
     await waitFor(() => document.querySelector("#today-list select[name='title']")?.value === "Dumbbell curl");
     const row = document.querySelector("#today-list .exercise-entry-row");
+    assert.equal(row.querySelector(".exercise-name").textContent, "Dumbbell curl");
     assert.equal(row.querySelector("input[name='weight_lbs']").value, "40");
     assert.equal(row.querySelector("input[name='sets']").value, "3");
     assert.equal(row.querySelector("input[name='reps']").value, "10");
