@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
+  exerciseTargetCue,
   resolveExerciseLogMode,
   exerciseIdentityKey,
   previousStrengthSession,
@@ -17,6 +18,16 @@ const {
   titleLooksBodyweight,
   strengthWeightOptional
 } = require("../exercise-guidance");
+
+test("compact targets preserve ranges, load and sidedness without repeating the name", () => {
+  assert.equal(exerciseTargetCue("Seated biceps curl — 2 sets of 10 reps at about 65 lb"), "2 × 10 reps at about 65 lb");
+  assert.equal(exerciseTargetCue("Tibialis raise — 3 between-set bouts of 15-20 reps"), "3 between-set bouts of 15–20 reps");
+  assert.equal(exerciseTargetCue("Side plank 2x20 sec each side"), "2x20 sec each side");
+  assert.equal(exerciseTargetCue("Suitcase hold (anti-rotation) — 2 sets of 25-30 seconds per side at about 35-50 lb; or slow march"),
+    "2 × 25–30 sec per side at about 35–50 lb");
+  assert.equal(exerciseTargetCue("Wall sit – 2 minutes"), "2 min");
+  assert.equal(exerciseTargetCue("Side plank"), "");
+});
 
 test("check mode is the default for warm-ups, cool-downs, and unloaded mobility", () => {
   assert.equal(resolveExerciseLogMode("Warm-up: backward walking — 60 seconds"), "check");

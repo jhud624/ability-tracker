@@ -21,6 +21,21 @@ function baseExerciseTitle(title) {
     .trim();
 }
 
+// Display only. Keep the original prescription for logging, guidance and the form guide.
+function exerciseTargetCue(title) {
+  const text = String(title || "").trim().replace(/\s+/g, " ");
+  const name = baseExerciseTitle(text);
+  if (!name) return "";
+  return text.slice(name.length)
+    .replace(/^\s*[—–-]?\s*/, "")
+    .split(";")[0]
+    .replace(/^(\d+) sets? of /i, "$1 × ")
+    .replace(/\bseconds?\b/gi, "sec")
+    .replace(/\bminutes?\b/gi, "min")
+    .replace(/(\d)-(?=\d)/g, "$1–")
+    .trim();
+}
+
 function stripSessionLeadIn(title) {
   return String(title || "").replace(/^\s*(?:warm[\s-]?up|cool[\s-]?down)\s*:\s*/i, "");
 }
@@ -413,6 +428,7 @@ function exerciseGuidance({ history, activity, title, explicitMode, progression,
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     baseExerciseTitle,
+    exerciseTargetCue,
     exerciseIdentityKey,
     normalizeLogMode,
     normalizeProgression,

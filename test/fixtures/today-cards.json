@@ -1,0 +1,36 @@
+{
+  "goals": {"primary": "Comeback"},
+  "coach_notes": "",
+  "streak": {"days_without_miss": 1, "weeks_without_miss": 1},
+  "gear": [],
+  "planning_periods": [],
+  "coach_memories": [],
+  "exercise_glossary": [],
+  "health": {"actual_workouts": []},
+  "active_plan": {
+    "activities": [
+      {
+        "activity_id": "prev", "date": "2026-12-17", "title": "Full body", "type": "strength",
+        "required_or_optional": "required", "completion": {"completed": true, "subtasks": {}},
+        "subtasks": [],
+        "exercise_logs": {
+          "curl": {"title": "Seated biceps curl", "weight_lbs": 65, "sets": 2, "reps": 10},
+          "tib": {"title": "Tibialis raise", "weight_lbs": 0, "sets": 2, "reps": 20},
+          "plank": {"title": "Side plank", "duration_seconds": 20, "sets": 2},
+          "hold": {"title": "Suitcase hold (anti-rotation)", "duration_seconds": 30, "weight_lbs": 40, "sets": 2}
+        }
+      },
+      {
+        "activity_id": "today", "date": "2026-12-20", "title": "Full-Body B", "type": "strength",
+        "required_or_optional": "required", "completion": {"completed": false, "subtasks": {}},
+        "exercise_logs": {},
+        "subtasks": [
+          {"subtask_id": "curl", "title": "Seated biceps curl — 2 sets of 10 reps at about 65 lb", "log_mode": "strength"},
+          {"subtask_id": "tib", "title": "Tibialis raise — 3 between-set bouts of 15-20 reps", "log_mode": "strength"},
+          {"subtask_id": "plank", "title": "Side plank — 2 sets of 15-20 seconds per side", "log_mode": "timed"},
+          {"subtask_id": "hold", "title": "Suitcase hold (anti-rotation) — 2 sets of 25-30 seconds per side at about 35-50 lb dumbbell or kettlebell; or slow march 8-10 steps per side", "log_mode": "loaded-timed"}
+        ]
+      }
+    ]
+  }
+}

@@ -596,12 +596,22 @@ function lastExerciseLogFor(activity, exercise) {
   return { ...previous.log, date: previous.date };
 }
 
-function lastExerciseLogText(log, title) {
+function lastExerciseLogText(log, title, compact) {
   if (!log) return "";
+  const reps = formatLoggedReps(log.reps, title || log.title);
+  if (compact) {
+    const duration = formatDuration(log.duration_seconds);
+    const side = duration && isUnilateralExercise(title) ? `/${unilateralSideUnit(title)}` : "";
+    const amount = duration ? duration + side : reps;
+    const count = log.sets ? (amount ? `${log.sets} × ${amount}` : `${log.sets} sets`) : amount;
+    const weight = Number(log.weight_lbs) ? `${compactNumber(log.weight_lbs, 1)} lb` : "";
+    const summary = [weight, count].filter(Boolean).join(" · ");
+    return summary ? `Last: ${summary}` : "";
+  }
   const pieces = [
     `${compactNumber(log.weight_lbs, 1)} lb`,
     log.sets ? `${log.sets} sets` : null,
-    formatLoggedReps(log.reps, title || log.title)
+    reps
   ].filter(Boolean);
   return pieces.length ? `Last: ${pieces.join(" · ")}` : "";
 }
@@ -928,6 +938,30 @@ function sameMovementTitle(loggedTitle, prescribedTitle) {
   return exerciseIdentityKey(logged, glossary) === exerciseIdentityKey(prescribedTitle, glossary);
 }
 
+function compactExerciseHeading(swap, prescription) {
+  const heading = document.createElement("label");
+  heading.className = "exercise-swap-label";
+  const name = document.createElement("span");
+  name.className = "exercise-name";
+  name.textContent = baseExerciseTitle(swap.value) || swap.value;
+  heading.append(name);
+  const cue = exerciseTargetCue(prescription);
+  if (cue) {
+    const target = document.createElement("span");
+    target.className = "exercise-target";
+    target.textContent = cue;
+    heading.append(target);
+  }
+  // The native picker fills the wrapping title. Its label shows keyboard focus.
+  swap.setAttribute("aria-label", `Swap exercise, ${name.textContent}`);
+  swap.setAttribute("aria-description", prescription);
+  heading.append(swap);
+  const tools = document.createElement("div");
+  tools.className = "exercise-tools";
+  tools.append(createLibraryJumpButton(swap.value, prescription));
+  return [heading, tools];
+}
+
 function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) {
   const prefill = guidance.prefill || null;
   // Equivalence recovers the prescription ("Wall sit" keeps "Wall sit — 3x30 sec"
@@ -938,26 +972,19 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   const prescriptionTitle = !loggedTitle || sameMovement ? exercise.title : loggedTitle;
   const shortTitle = baseExerciseTitle(exercise.title);
   const selectedTitle = loggedTitle || shortTitle || exercise.title;
-  const swapLabel = document.createElement("label");
-  swapLabel.className = "exercise-swap-label";
-  swapLabel.textContent = "exercise";
   const swap = document.createElement("select");
   swap.name = "title";
-  movementOptions(selectedTitle).forEach((optionTitle) => {
+  const options = new Set([selectedTitle, ...movementOptions(selectedTitle)]);
+  if (exercise.compact && shortTitle && selectedTitle !== shortTitle) {
+    movementOptions(shortTitle).forEach((title) => options.add(title));
+  }
+  options.forEach((optionTitle) => {
     const option = document.createElement("option");
     option.value = optionTitle;
     option.textContent = optionTitle;
     option.selected = optionTitle === selectedTitle;
     swap.append(option);
   });
-  if (![...swap.options].some((option) => option.value === selectedTitle)) {
-    const option = document.createElement("option");
-    option.value = selectedTitle;
-    option.textContent = selectedTitle;
-    option.selected = true;
-    swap.prepend(option);
-  }
-  swapLabel.append(swap);
 
   const mode = exerciseLogMode(prescriptionTitle, exercise.logMode);
   const prescription = parseSetRepPrescription(prescriptionTitle);
@@ -979,7 +1006,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     value: weightValue.value
   });
   const sets = createExerciseNumberField(exercise, "sets", mode === "strength" ? "sets" : "rounds", {
-    ariaLabel: `Sets for ${selectedTitle}`,
+    ariaLabel: `${mode === "strength" ? "Sets" : "Rounds"} for ${selectedTitle}`,
     value: setsValue.value
   });
   const reps = createExerciseNumberField(exercise, "reps", repsLabel, {
@@ -1003,21 +1030,11 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     reps.input.placeholder = repRange.min === repRange.max ? String(repRange.min) : `${repRange.min}-${repRange.max}`;
   }
 
-  const timeLabel = document.createElement("label");
+  const { label: timeLabel, input: timeInput } = createExerciseNumberField(exercise, "duration_value", "time", {
+    inputMode: "decimal",
+    ariaLabel: `Time for ${selectedTitle}`
+  });
   timeLabel.className = "duration-field";
-  timeLabel.textContent = "time";
-  const timeWrap = document.createElement("span");
-  timeWrap.className = "duration-inputs";
-  const timeInput = document.createElement("input");
-  timeInput.name = "duration_value";
-  timeInput.type = "text";
-  timeInput.inputMode = "decimal";
-  timeInput.enterKeyHint = "done";
-  timeInput.autocapitalize = "off";
-  timeInput.autocomplete = "off";
-  timeInput.spellcheck = false;
-  timeInput.setAttribute("aria-label", `Time for ${selectedTitle}`);
-  attachSelectAllOnNumericFocus(timeInput);
   const timeUnit = document.createElement("select");
   timeUnit.name = "duration_unit";
   timeUnit.setAttribute("aria-label", `Time unit for ${selectedTitle}`);
@@ -1041,8 +1058,21 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     const suggested = prescriptionTitle.match(/(\d+(?:\.\d+)?)\s*(?:min|minute|sec|second)/i);
     if (suggested) timeInput.placeholder = suggested[1];
   }
-  timeWrap.append(timeInput, timeUnit);
-  timeLabel.append(timeWrap);
+  if (!exercise.compact) {
+    const timeWrap = document.createElement("span");
+    timeWrap.className = "duration-inputs";
+    timeWrap.append(timeInput, timeUnit);
+    timeLabel.append(timeWrap);
+  } else if (unilateral) {
+    const side = unilateralSideUnit(sideTitle);
+    const updateTimeLabel = () => {
+      timeLabel.firstChild.textContent = `${timeUnit.value} / ${side}`;
+      const unit = timeUnit.value === "sec" ? "seconds" : "minutes";
+      timeInput.setAttribute("aria-label", `Time per ${side} in ${unit} for ${selectedTitle}`);
+    };
+    updateTimeLabel();
+    timeUnit.addEventListener("change", updateTimeLabel);
+  }
 
   const suggestionState = {
     pending: Boolean(weightValue.suggested || setsValue.suggested || repsValue.suggested)
@@ -1064,6 +1094,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   useButton.hidden = !suggestionState.pending;
 
   const status = document.createElement("span");
+  status.setAttribute("role", "status");
   setAutosaveStatus(status, "Autosaves");
 
   function payload() {
@@ -1094,7 +1125,8 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
       sidednessTitle({
         prescriptionTitle,
         selectedTitle: current.title || selectedTitle
-      })
+      }),
+      exercise.compact
     );
   }
 
@@ -1108,19 +1140,30 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
 
   const fields = document.createElement("div");
   fields.className = "exercise-fields";
+  const duration = exercise.compact ? [timeLabel, timeUnit] : [timeLabel];
   const fieldsByMode = {
     strength: [weight.label, sets.label, reps.label],
-    timed: [timeLabel, sets.label],
-    "loaded-timed": [timeLabel, weight.label, sets.label]
+    timed: [...duration, sets.label],
+    "loaded-timed": [...duration, weight.label, sets.label]
   };
-  fields.append(swapLabel, ...(fieldsByMode[mode] || []));
-
+  fields.append(...(fieldsByMode[mode] || []));
   const meta = document.createElement("div");
   meta.className = "exercise-log-meta";
-  meta.append(total, last, useButton, status);
+  const elements = [fields, meta];
+  if (exercise.compact) {
+    elements.unshift(...compactExerciseHeading(swap, exercise.title));
+    fields.append(useButton);
+    meta.append(last, total, status);
+  } else {
+    const swapLabel = document.createElement("label");
+    swapLabel.className = "exercise-swap-label";
+    swapLabel.append("exercise", swap);
+    fields.prepend(swapLabel);
+    meta.append(total, last, useButton, status);
+  }
 
   return {
-    elements: [fields, meta],
+    elements,
     inputs: [swap, weight.input, sets.input, reps.input, timeInput, timeUnit],
     swap,
     payload,
@@ -1402,19 +1445,21 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     saveDraftAndUpdate();
     window.setTimeout(async () => {
       activeAutosaveFlushers.delete(flushNow);
+      const restoreFocus = document.activeElement === controls.swap;
       controls.elements.forEach((el) => el.remove());
       const rebuilt = appendExerciseLogControls(row, activity, exercise);
-      placeProgressionCue(row, rebuilt.cue);
+      if (restoreFocus) rebuilt.swap.focus({ preventScroll: true });
       await flushNow();
       rebuilt.status.textContent = controls.status.textContent;
       rebuilt.status.className = controls.status.className;
     }, 0);
   });
 
-  row.addEventListener("submit", async (event) => {
+  // A swap rebuilds the controls on this same form. Only flush the current controls.
+  row.onsubmit = async (event) => {
     event.preventDefault();
     await flushNow();
-  });
+  };
 }
 
 function attachFeedbackAutosave(form, activity) {
@@ -1540,7 +1585,7 @@ function placeProgressionCue(row, cue) {
   else host.append(badge);
 }
 
-function fillMovementSheet(title) {
+function fillMovementSheet(title, prescription) {
   const reference = movementReference(title);
   const guide = (globalThis.CoachLoopMovementGuides || {}).movementGuideFor
     ? CoachLoopMovementGuides.movementGuideFor(title, reference)
@@ -1551,6 +1596,12 @@ function fillMovementSheet(title) {
   heading.id = "movement-sheet-title";
   heading.textContent = reference.title || title;
   body.append(heading);
+  if (prescription && prescription !== heading.textContent) {
+    const plan = document.createElement("p");
+    plan.className = "movement-prescription";
+    plan.textContent = `Planned: ${prescription}`;
+    body.append(plan);
+  }
   if (guide?.svg) {
     const visual = document.createElement("div");
     visual.className = "movement-guide";
@@ -1601,10 +1652,10 @@ function closeMovementSheet() {
   dialog.dispatchEvent(new Event("close"));
 }
 
-function openMovementSheet(title, opener) {
+function openMovementSheet(title, opener, prescription) {
   const scrollX = window.scrollX;
   const scrollY = window.scrollY;
-  fillMovementSheet(title);
+  fillMovementSheet(title, prescription);
   showMovementSheet();
   const restore = () => {
     restoreScrollPosition(scrollX, scrollY);
@@ -1632,17 +1683,17 @@ function openLibraryForExercise(title) {
   }, 30);
 }
 
-function createLibraryJumpButton(title) {
+function createLibraryJumpButton(title, prescription) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "lib-link";
-  button.title = "Open in Workout Library";
-  button.setAttribute("aria-label", `Movement guide for ${title}`);
+  button.title = prescription ? "Movement guide and full prescription" : "Movement guide";
+  button.setAttribute("aria-label", `${button.title} for ${title}`);
   button.textContent = "?";
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    openMovementSheet(title, button);
+    openMovementSheet(title, button, prescription);
   });
   return button;
 }
@@ -1665,40 +1716,31 @@ function exerciseRows(activity) {
   }];
 }
 
-function renderExerciseLogs(activity, container) {
+function renderExerciseLogs(activity, container, compact) {
   if (!activityUsesExerciseVolume(activity)) {
     container.innerHTML = "";
     return;
   }
-  const logs = activity.exercise_logs || {};
   container.innerHTML = "";
   const hint = document.createElement("p");
   hint.className = "exercise-log-hint";
   hint.textContent = "Enter total weight used per rep, not weight per side. For sided exercises, enter reps per side, arm, or leg.";
   container.append(hint);
   exerciseRows(activity).forEach((exercise) => {
-    const savedLog = logs[exercise.exercise_id] || {};
-    const draft = readExerciseDraft(activity.activity_id, exercise.exercise_id);
-    const log = { ...savedLog, ...exerciseDraftFields(draft) };
     const row = document.createElement("form");
     row.className = "exercise-log-row";
     row.dataset.exerciseId = exercise.exercise_id;
 
-    const title = document.createElement("div");
-    title.className = "exercise-log-title";
-    const titleText = document.createElement("span");
-    titleText.textContent = exercise.title;
-    title.append(titleText, createLibraryJumpButton(exercise.title));
-
-    const guidance = guidanceForExercise(activity, exercise, savedLog, draft);
-    const controls = createExerciseLogControls(activity, exercise, log, guidance);
-    attachExerciseLogAutosave(row, activity, exercise, controls, savedLog);
-    row.append(title);
-    placeProgressionCue(row, controls.cue);
-    row.append(...controls.elements);
+    if (!compact) {
+      const title = document.createElement("div");
+      title.className = "exercise-log-title";
+      const titleText = document.createElement("span");
+      titleText.textContent = exercise.title;
+      title.append(titleText, createLibraryJumpButton(exercise.title));
+      row.append(title);
+    }
+    appendExerciseLogControls(row, activity, { ...exercise, compact });
     container.append(row);
-    controls.updateTotal();
-    if (draft) setAutosaveStatus(controls.status, "Draft", "is-saving");
   });
 }
 
@@ -1713,17 +1755,20 @@ function appendExerciseLogControls(row, activity, exercise) {
   const controls = createExerciseLogControls(activity, exercise, log, guidance);
   attachExerciseLogAutosave(row, activity, exercise, controls, savedLog);
   row.append(...controls.elements);
+  placeProgressionCue(row, controls.cue);
   controls.updateTotal();
   if (draft) setAutosaveStatus(controls.status, "Draft", "is-saving");
+  const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
+  if (!checkbox) return controls;
+  checkbox.setAttribute("aria-label", `Complete ${controls.swap.value}`);
   const savedMode = exerciseLogMode(exercise.title, exercise.logMode);
   const savedTitle = savedLog.title || exercise.title;
   const savedBodyweight = savedMode === "strength" && exerciseRowIsBodyweight(activity, exercise, savedTitle);
   if (activity.date === todayKey()
       && !controls.suggestionState?.pending
       && exerciseLogFieldsComplete(savedLog, savedMode, { bodyweight: savedBodyweight })) {
-    const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
     const attemptKey = autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id);
-    if (checkbox && !checkbox.checked
+    if (!checkbox.checked
         && !readExerciseUnchecked(activity.activity_id, exercise.exercise_id)
         && !dateRefreshInProgress
         && !autoCompleteFailed.has(attemptKey)
@@ -1973,30 +2018,39 @@ function renderActivity(activity, options = {}) {
     checkbox.type = "checkbox";
     checkbox.checked = Boolean(activity.completion?.subtasks?.[subtask.subtask_id]);
     checkbox.dataset.subtaskId = subtask.subtask_id;
-    const span = document.createElement("span");
-    span.className = "subtask-title";
-    span.textContent = subtask.title;
-    row.append(checkbox, span);
+    if (loggable && options.compactExercises) {
+      const check = document.createElement("label");
+      check.className = "exercise-check";
+      check.append(checkbox);
+      row.append(check);
+    } else {
+      const span = document.createElement("span");
+      span.className = "subtask-title";
+      span.textContent = subtask.title;
+      row.append(checkbox, span);
+    }
     if (loggable) {
       row.dataset.exerciseId = subtask.subtask_id;
-      const tools = document.createElement("div");
-      tools.className = "exercise-tools";
-      tools.append(createLibraryJumpButton(subtask.title));
-      row.append(tools);
-      const controls = appendExerciseLogControls(row, activity, {
+      if (!options.compactExercises) {
+        const tools = document.createElement("div");
+        tools.className = "exercise-tools";
+        tools.append(createLibraryJumpButton(subtask.title));
+        row.append(tools);
+      }
+      appendExerciseLogControls(row, activity, {
+        compact: options.compactExercises,
         exercise_id: subtask.subtask_id,
         title: subtask.title,
         logMode: subtask.log_mode,
         progression: subtask.progression
       });
-      placeProgressionCue(row, controls.cue);
     }
     subtaskList.append(row);
   });
   if (usesExerciseVolume && (activity.subtasks || []).length) {
     exerciseLogList.innerHTML = "";
   } else {
-    renderExerciseLogs(activity, exerciseLogList);
+    renderExerciseLogs(activity, exerciseLogList, options.compactExercises);
   }
   renderCoachingDetails(activity, node);
   const actualsBlock = renderActivityActuals(activity);
@@ -2099,7 +2153,9 @@ function renderToday() {
     line.textContent = notice;
     elements.todayList.append(line);
   }
-  list.forEach((activity) => elements.todayList.append(renderActivity(activity, { loggedDate: key, hideEquipment: true })));
+  list.forEach((activity) => elements.todayList.append(renderActivity(activity, {
+    loggedDate: key, hideEquipment: true, compactExercises: true
+  })));
 
   const allDone = list.every((activity) => activity.completion?.completed);
   elements.completeWorkout.hidden = false;

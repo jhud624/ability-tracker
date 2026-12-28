@@ -490,3 +490,77 @@ test("ghosted last-session suggestions do not auto-complete the exercise", async
     else process.env.TZ = previousTZ;
   }
 });
+
+test("Today groups each logging mode in one field strip and keeps the Week picker", async (t) => {
+  const state = structuredClone(require("./fixtures/today-cards.json"));
+  const dom = await loadDashboard(state);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  for (const [id, names] of Object.entries({
+    curl: ["weight_lbs", "sets", "reps"],
+    tib: ["weight_lbs", "sets", "reps"],
+    plank: ["duration_value", "duration_unit", "sets"],
+    hold: ["duration_value", "duration_unit", "weight_lbs", "sets"]
+  })) {
+    const card = document.querySelector(`#today-list [data-exercise-id="${id}"]`);
+    const fields = card.querySelector(".exercise-fields");
+    assert.deepEqual([...fields.querySelectorAll("input, select")].map(field => field.name), names);
+    assert.equal(fields.querySelector(".suggestion-use").hidden, names.includes("duration_value"));
+    assert.ok(card.querySelector(".exercise-check input[type=checkbox]").labels.length);
+    assert.equal(card.querySelector(".exercise-name").textContent, card.elements.title.value);
+    assert.ok(card.querySelector(".exercise-target").textContent);
+    assert.ok(card.querySelector(".exercise-log-meta .exercise-last"));
+    assert.ok(card.querySelector(".exercise-log-meta [role=status]"));
+    assert.ok(document.querySelector(`#week-grid [data-exercise-id="${id}"] .exercise-fields select[name=title]`));
+  }
+
+  const hold = row(document, "Suitcase hold");
+  assert.match(hold.querySelector(".exercise-last").textContent, /40 lb · 2 × 30 sec\/side/);
+  assert.doesNotMatch(hold.querySelector(".exercise-target").textContent, /slow march/);
+  const opener = hold.querySelector(".lib-link");
+  let scroll = 628;
+  Object.defineProperty(dom.window, "scrollY", { get: () => scroll });
+  dom.window.scrollTo = (x, y) => { scroll = y; };
+  opener.click();
+  assert.ok(document.querySelector("#movement-sheet .movement-guide-svg"));
+  assert.ok(document.querySelector(".movement-prescription").textContent.includes(state.active_plan.activities[1].subtasks[3].title));
+  scroll = 0;
+  document.querySelector("#movement-sheet-close").click();
+  assert.equal(scroll, 628);
+  assert.equal(document.activeElement, opener);
+});
+
+test("sided times follow the unit and a failed loaded hold keeps its draft until saved", async (t) => {
+  const state = structuredClone(require("./fixtures/today-cards.json"));
+  const dom = await loadDashboard(state);
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  const { document } = window;
+  const hold = row(document, "Suitcase hold");
+  const { duration_value: time, duration_unit: unit, weight_lbs: weight, sets: rounds } = hold.elements;
+  const checkbox = hold.querySelector("[type=checkbox]");
+  assert.equal(row(document, "Side plank").querySelector(".duration-field").textContent, "sec / side");
+  assert.equal(hold.querySelector(".duration-field").textContent, "sec / side");
+  assert.match(rounds.getAttribute("aria-label"), /Rounds/);
+  const fetch = window.fetch;
+  window.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error: "Offline" }) });
+  fillField(window, unit, "min");
+  assert.equal(hold.querySelector(".duration-field").textContent, "min / side");
+  assert.match(time.getAttribute("aria-label"), /per side in minutes/);
+  fillField(window, time, "0.5");
+  fillField(window, rounds, "12");
+  rounds.focus();
+  assert.deepEqual([rounds.selectionStart, rounds.selectionEnd], [0, 2]);
+  await waitFor(() => hold.querySelector(".autosave-status.is-error")?.textContent === "Not saved");
+  const key = "coach_loop_exercise_log_draft:today:hold";
+  assert.equal(JSON.parse(window.localStorage.getItem(key)).duration_seconds, "30");
+  window.fetch = fetch;
+  fillField(window, rounds, "2");
+  await waitFor(() => hold.querySelector(".autosave-status")?.textContent === "Saved");
+  assert.equal(checkbox.checked, false);
+  fillField(window, weight, "40");
+  await waitFor(() => state.active_plan.activities[1].completion.subtasks.hold);
+  assert.equal(checkbox.checked, true);
+  assert.equal(window.localStorage.getItem(key), null);
+  assert.equal(state.active_plan.activities[1].exercise_logs.hold.duration_seconds, "30");
+});
