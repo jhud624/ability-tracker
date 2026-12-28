@@ -2311,7 +2311,7 @@ input, select, textarea { min-width: 0; max-width: 100%; }
 
 .movement-sheet {
   width: min(560px, calc(100% - 24px));
-  max-height: min(78vh, 720px);
+  max-height: min(86vh, 760px);
   margin: auto;
   padding: 0;
   border: 1px solid var(--line);
@@ -2325,12 +2325,47 @@ input, select, textarea { min-width: 0; max-width: 100%; }
 .movement-sheet h2 { margin: 0; font-size: 28px; line-height: 1.05; }
 .movement-sheet p { margin: 0; line-height: 1.45; }
 .movement-sheet a { color: var(--ink); font-weight: 800; }
+.movement-guide { margin: 0; }
+.movement-guide-svg { display: block; width: 100%; height: auto; }
+.movement-guide-cues {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.movement-guide-cues li {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  font-size: 14px;
+  line-height: 1.3;
+}
+.movement-guide-cue-label {
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.movement-guide-demo { justify-self: start; }
 @media (max-width: 620px) {
   .movement-sheet {
-    width: 100%;
-    max-height: 78vh;
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 86vh;
     margin: auto 0 0;
+    inset: auto 0 0 0;
+    border-left: 0;
+    border-right: 0;
     border-bottom: 0;
+  }
+  .movement-sheet-card {
+    padding: 16px 16px calc(18px + env(safe-area-inset-bottom, 0px));
   }
 }
 @media (max-width: 480px) {
