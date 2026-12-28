@@ -134,7 +134,7 @@ async function loadDashboard(state, calls = []) {
     }
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
   await waitFor(() => window.document.querySelector("#today-list h3")?.textContent === "Full-Body B");

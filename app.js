@@ -1542,37 +1542,43 @@ function placeProgressionCue(row, cue) {
 
 function fillMovementSheet(title) {
   const reference = movementReference(title);
+  const guide = (globalThis.CoachLoopMovementGuides || {}).movementGuideFor
+    ? CoachLoopMovementGuides.movementGuideFor(title, reference)
+    : null;
   const body = elements.movementSheetBody;
   body.replaceChildren();
   const heading = document.createElement("h2");
   heading.id = "movement-sheet-title";
   heading.textContent = reference.title || title;
-  const description = document.createElement("p");
-  description.textContent = reference.description;
-  body.append(heading, description);
-  if (reference.instructions?.length) {
-    const how = document.createElement("p");
-    how.textContent = `How: ${reference.instructions.slice(0, 4).join(" → ")}`;
-    body.append(how);
+  body.append(heading);
+  if (guide?.svg) {
+    const visual = document.createElement("div");
+    visual.className = "movement-guide";
+    visual.innerHTML = guide.svg;
+    body.append(visual);
   }
-  if (reference.cues?.length) {
-    const cues = document.createElement("p");
-    cues.textContent = `Cues: ${reference.cues.slice(0, 3).join(" · ")}`;
-    body.append(cues);
-  }
-  if (reference.cautions?.length) {
-    const cautions = document.createElement("p");
-    cautions.textContent = `Watch for: ${reference.cautions.slice(0, 2).join(" · ")}`;
-    body.append(cautions);
-  }
-  const href = reference.sourceUrl || reference.videoUrl || (reference.videoId
-    ? `https://www.youtube.com/watch?v=${reference.videoId}`
-    : youtubeSearchUrl(reference.title || title));
+  const cues = document.createElement("ul");
+  cues.className = "movement-guide-cues";
+  (guide?.cues || []).slice(0, 3).forEach((cue) => {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.className = "movement-guide-cue-label";
+    label.textContent = cue.label;
+    const text = document.createElement("span");
+    text.textContent = cue.text;
+    item.append(label, text);
+    cues.append(item);
+  });
+  if (cues.children.length) body.append(cues);
+  const href = reference.videoId || reference.videoUrl
+    ? (reference.videoUrl || `https://www.youtube.com/watch?v=${reference.videoId}`)
+    : youtubeSearchUrl(reference.title || title);
   const link = document.createElement("a");
+  link.className = "movement-guide-demo";
   link.href = href;
   link.target = "_blank";
   link.rel = "noreferrer";
-  link.textContent = reference.videoId || reference.videoUrl ? "Watch the movement" : "Search the movement";
+  link.textContent = "Watch a demo";
   body.append(link);
 }
 

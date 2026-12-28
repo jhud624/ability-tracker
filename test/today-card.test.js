@@ -155,7 +155,7 @@ test("today card uses check rows, a collapsed round line, suggestions, and an in
     }
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
@@ -218,7 +218,13 @@ test("today card uses check rows, a collapsed round line, suggestions, and an in
     assert.equal(sheet.open || sheet.hasAttribute("open"), true);
     assert.equal(document.querySelector("#today-view").classList.contains("is-active"), true);
     assert.equal(document.querySelector("#library-view").classList.contains("is-active"), false);
-    assert.match(sheet.textContent, /Brace, sit between the hips/);
+    assert.equal(sheet.querySelector(".movement-guide-svg") !== null, true);
+    assert.match(sheet.textContent, /Start/);
+    assert.match(sheet.textContent, /Peak|Bottom/);
+    assert.match(sheet.textContent, /Sit down, then stand|Chest up, knees track/);
+    assert.equal(sheet.textContent.includes("How:"), false);
+    assert.equal(sheet.textContent.includes("Watch for:"), false);
+    assert.match(sheet.querySelector(".movement-guide-demo")?.textContent || "", /Watch a demo/);
     document.querySelector("#movement-sheet-close").click();
     assert.equal(sheet.open || sheet.hasAttribute("open"), false);
     assert.equal(document.querySelector("#today-view").classList.contains("is-active"), true);
@@ -299,7 +305,7 @@ test("changing the movement discards an unaccepted suggestion instead of saving 
     if (method === "PATCH" && url.includes("/api/activities/")) return respond(200, state);
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
@@ -381,7 +387,7 @@ test("a saved dumbbell curl stays selected on a barbell curl prescription", asyn
     }
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
@@ -443,7 +449,7 @@ test("saving a set keeps the Today card scroll position and the field being edit
     }
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
@@ -527,7 +533,7 @@ async function rerenderTodayCard(beforeFrame) {
     }
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
@@ -634,7 +640,7 @@ test("the weeks stat shows the escaped breaking miss and hides it when the strea
     if (url.includes("/api/coach-summary")) return respond(200, { summary_text: "Synthetic summary" });
     return respond(500, { error: "synthetic test does not save this write" });
   };
-  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "app.js"]) {
+  for (const file of ["activity-summary.js", "today-list.js", "exercise-guidance.js", "movement-guides.js", "app.js"]) {
     runInPage(dom.getInternalVMContext(), fs.readFileSync(path.join(root, file), "utf8"), file);
   }
 
