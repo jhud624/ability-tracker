@@ -295,6 +295,180 @@ test("filling total lb, sets, and reps marks the exercise complete, including 0 
   }
 });
 
+function bodyweightPageState() {
+  return {
+    goals: { primary: "Comeback" },
+    coach_notes: "",
+    streak: { days_without_miss: 1, weeks_without_miss: 1 },
+    gear: [],
+    planning_periods: [],
+    coach_memories: [],
+    exercise_glossary: [],
+    health: { actual_workouts: [] },
+    active_plan: {
+      activities: [
+        {
+          activity_id: "prev",
+          date: "2026-12-02",
+          title: "Full body",
+          type: "strength",
+          required_or_optional: "required",
+          completion: { completed: true, subtasks: {} },
+          subtasks: [
+            { subtask_id: "prev-tib", title: "Tibialis raise — 3 between-set bouts of 15-20 reps" },
+            { subtask_id: "prev-pull", title: "Pull-ups — 2-3 sets of 10-12 reps, bodyweight, stop 2-3 reps short" },
+            { subtask_id: "prev-squat", title: "Barbell back squat — 3 sets of 8 reps" }
+          ],
+          exercise_logs: {
+            "prev-tib": { exercise_id: "prev-tib", title: "Tibialis raise", weight_lbs: 0, sets: 2, reps: 20, updated_at: "2026-12-02T12:00:00Z" },
+            "prev-pull": { exercise_id: "prev-pull", title: "Pull-ups", weight_lbs: null, sets: 3, reps: 15, updated_at: "2026-12-02T12:10:00Z" },
+            "prev-squat": { exercise_id: "prev-squat", title: "Back squat", weight_lbs: 135, sets: 3, reps: 8, updated_at: "2026-12-02T12:20:00Z" }
+          }
+        },
+        {
+          activity_id: "today",
+          date: "2026-12-20",
+          title: "Full-Body B",
+          type: "strength",
+          required_or_optional: "optional",
+          completion: { completed: false, subtasks: {} },
+          exercise_logs: {},
+          subtasks: [
+            { subtask_id: "tib", title: "Tibialis raise — 3 between-set bouts of 15-20 reps", log_mode: "strength" },
+            { subtask_id: "pull", title: "Pull-ups — 2-3 sets of 10-12 reps, bodyweight, stop 2-3 reps short", log_mode: "strength" },
+            { subtask_id: "squat", title: "Barbell back squat — 3 sets of 8 reps", log_mode: "strength" },
+            { subtask_id: "backext", title: "Back extension — 2 sets of 12 reps", log_mode: "strength" }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+test("tapping Use on a 0 lb bodyweight suggestion logs 0 lb and marks the exercise done", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = bodyweightPageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const tib = row(document, "Tibialis raise");
+    assert.equal(tib.querySelector("input[name='weight_lbs']").value, "0");
+    assert.equal(tib.querySelector("input[name='sets']").value, "2");
+    assert.equal(tib.querySelector("input[name='reps']").value, "20");
+    assert.equal(tib.querySelector("input[name='weight_lbs']").classList.contains("is-prefill"), true);
+    assert.equal(tib.querySelector(".suggestion-use").hidden, false);
+    assert.equal(tib.querySelector("input[type='checkbox']").checked, false);
+
+    tib.querySelector(".suggestion-use").click();
+    await waitFor(() => tib.querySelector("input[type='checkbox']").checked === true);
+    await waitFor(() => calls.some((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "tib"));
+    const saved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "tib").body);
+    assert.equal(String(saved.weight_lbs), "0");
+    assert.equal(String(saved.sets), "2");
+    assert.equal(String(saved.reps), "20");
+    await waitFor(() => state.active_plan.activities.find((item) => item.activity_id === "today").completion.subtasks.tib === true);
+    assert.equal(row(document, "Tibialis raise").querySelector(".suggestion-use").hidden, true);
+
+    const pull = row(document, "Pull-ups");
+    assert.equal(pull.querySelector("input[name='weight_lbs']").value, "0");
+    assert.equal(pull.querySelector("input[type='checkbox']").checked, false);
+    pull.querySelector(".suggestion-use").click();
+    await waitFor(() => row(document, "Pull-ups").querySelector("input[type='checkbox']").checked === true);
+    const pullSaved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "pull").body);
+    assert.equal(String(pullSaved.weight_lbs), "0");
+    assert.equal(String(pullSaved.sets), "3");
+    assert.equal(String(pullSaved.reps), "15");
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("tapping Use on a weighted suggestion still marks the exercise done", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = bodyweightPageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const squat = row(document, "Barbell back squat");
+    assert.equal(squat.querySelector("input[name='weight_lbs']").value, "135");
+    assert.equal(squat.querySelector(".suggestion-use").hidden, false);
+    assert.equal(squat.querySelector("input[type='checkbox']").checked, false);
+    squat.querySelector(".suggestion-use").click();
+    await waitFor(() => squat.querySelector("input[type='checkbox']").checked === true);
+    const saved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "squat").body);
+    assert.equal(String(saved.weight_lbs), "135");
+    assert.equal(String(saved.sets), "3");
+    assert.equal(String(saved.reps), "8");
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("manual bodyweight sets and reps auto-complete, while weighted work still needs total lb", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = bodyweightPageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document, window } = dom.window;
+    const backExt = row(document, "Back extension");
+    assert.equal(backExt.querySelector(".suggestion-use").hidden, true);
+    fillField(window, backExt.querySelector("input[name='sets']"), "2");
+    fillField(window, backExt.querySelector("input[name='reps']"), "12");
+    await waitFor(() => backExt.querySelector("input[type='checkbox']").checked === true);
+    await waitFor(() => calls.some((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "backext" && String(JSON.parse(call.body).weight_lbs) === "0"));
+    assert.equal(backExt.querySelector("input[name='weight_lbs']").value, "0");
+
+    const squat = row(document, "Barbell back squat");
+    fillField(window, squat.querySelector("input[name='weight_lbs']"), "");
+    fillField(window, squat.querySelector("input[name='sets']"), "3");
+    fillField(window, squat.querySelector("input[name='reps']"), "8");
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(row(document, "Barbell back squat").querySelector("input[type='checkbox']").checked, false);
+    fillField(window, row(document, "Barbell back squat").querySelector("input[name='weight_lbs']"), "135");
+    await waitFor(() => row(document, "Barbell back squat").querySelector("input[type='checkbox']").checked === true);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("ghosted 0 lb bodyweight suggestions do not auto-complete on load", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = bodyweightPageState();
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const tib = row(document, "Tibialis raise");
+    assert.equal(tib.querySelector("input[name='weight_lbs']").value, "0");
+    assert.equal(tib.querySelector(".suggestion-use").hidden, false);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(tib.querySelector("input[type='checkbox']").checked, false);
+    assert.equal(row(document, "Pull-ups").querySelector("input[type='checkbox']").checked, false);
+    assert.equal(calls.some((call) => call.method === "PATCH" && ["tib", "pull"].includes(JSON.parse(call.body || "{}").subtask_id)), false);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
 test("ghosted last-session suggestions do not auto-complete the exercise", async () => {
   const previousTZ = process.env.TZ;
   process.env.TZ = "UTC";

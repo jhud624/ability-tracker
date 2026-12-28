@@ -261,12 +261,42 @@ function parseRpeTarget(title) {
   return { min: Math.min(low, high), max: Math.max(low, high) };
 }
 
-function prefillFromLog(log) {
+function loggedNumber(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function titleLooksBodyweight(title) {
+  const text = String(title || "");
+  if (/\bbody[\s-]?weight\b/i.test(text)) return true;
+  return /\b(?:pull[-\s]?ups?|chin[-\s]?ups?|push[-\s]?ups?|dips?|tibialis(?:\s+raises?)?|back\s+extensions?|inverted\s+rows?|nordics?(?:\s+curls?)?|muscle[-\s]?ups?)\b/i.test(text);
+}
+
+// Bodyweight work is complete from sets and reps. A previous loaded session
+// still asks for pounds, even when the prescription mentioned bodyweight.
+function strengthWeightOptional(title, previousLog) {
+  const previousWeight = loggedNumber(previousLog?.weight_lbs);
+  if (previousWeight !== null && previousWeight > 0) return false;
+  if (previousWeight === 0) return true;
+  return titleLooksBodyweight(title);
+}
+
+function prefillFromLog(log, title) {
   if (!log || typeof log !== "object") return null;
   const prefill = {};
-  for (const field of ["weight_lbs", "sets", "reps"]) {
-    const number = Number(log[field]);
-    if (Number.isFinite(number) && number > 0) prefill[field] = String(number);
+  const weight = loggedNumber(log.weight_lbs);
+  if (weight !== null && weight >= 0) prefill.weight_lbs = String(weight);
+  for (const field of ["sets", "reps"]) {
+    const number = loggedNumber(log[field]);
+    if (number !== null && number > 0) prefill[field] = String(number);
+  }
+  // Older bodyweight logs stored a blank weight. Suggest 0 lb so Use can
+  // accept a complete set of fields instead of leaving total lb empty.
+  if (prefill.weight_lbs === undefined
+      && (prefill.sets || prefill.reps)
+      && strengthWeightOptional(title || log.title, log)) {
+    prefill.weight_lbs = "0";
   }
   return Object.keys(prefill).length ? prefill : null;
 }
@@ -376,7 +406,7 @@ function exerciseGuidance({ history, activity, title, explicitMode, progression,
   if (mode !== "strength") return { mode, prefill: null, cue: null };
   const previous = previousStrengthSession({ history, activity, title, glossary });
   const cue = progressionCue({ previous, prescriptionTitle: title, explicit: progression });
-  const prefill = suppressPrefill ? null : prefillFromLog(previous?.log);
+  const prefill = suppressPrefill ? null : prefillFromLog(previous?.log, title);
   return { mode, prefill, cue, previous };
 }
 
@@ -400,6 +430,8 @@ if (typeof module !== "undefined" && module.exports) {
     prefillFromLog,
     previousStrengthSession,
     progressionCue,
-    exerciseGuidance
+    exerciseGuidance,
+    titleLooksBodyweight,
+    strengthWeightOptional
   };
 }

@@ -1138,14 +1138,20 @@ function fieldIsFilled(value) {
   return value !== undefined && value !== null && String(value).trim() !== "";
 }
 
-function exerciseLogFieldsComplete(payload, mode = "strength") {
+function exerciseLogFieldsComplete(payload, mode = "strength", options = {}) {
   if (mode === "timed") {
     return fieldIsFilled(payload?.duration_seconds) && fieldIsFilled(payload?.sets);
   }
   if (mode === "loaded-timed") {
     return fieldIsFilled(payload?.duration_seconds) && fieldIsFilled(payload?.weight_lbs) && fieldIsFilled(payload?.sets);
   }
-  return fieldIsFilled(payload?.weight_lbs) && fieldIsFilled(payload?.sets) && fieldIsFilled(payload?.reps);
+  const weightReady = fieldIsFilled(payload?.weight_lbs) || Boolean(options.bodyweight);
+  return weightReady && fieldIsFilled(payload?.sets) && fieldIsFilled(payload?.reps);
+}
+
+function exerciseRowIsBodyweight(activity, exercise, title) {
+  const previous = lastExerciseLogFor(activity, { ...exercise, title: title || exercise.title });
+  return strengthWeightOptional(title || exercise.title, previous?.log || previous);
 }
 
 function exerciseUncheckedKey(activityId, exerciseId) {
@@ -1236,12 +1242,23 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     }
   }
 
+  function fillBodyweightZero(visible) {
+    const weightInput = row.querySelector("input[name='weight_lbs']");
+    if (!weightInput || fieldIsFilled(visible?.weight_lbs) || fieldIsFilled(weightInput.value)) return false;
+    weightInput.value = "0";
+    weightInput.dataset.userEdited = "true";
+    saveDraftAndUpdate();
+    return true;
+  }
+
   function maybeAutoComplete() {
     if (suggestionState.pending) return;
     if (readExerciseUnchecked(activity.activity_id, exercise.exercise_id)) return;
     const visible = readVisiblePayload();
     const mode = exerciseLogModeForRow(row, exercise);
-    if (!exerciseLogFieldsComplete(visible, mode)) return;
+    const bodyweight = mode === "strength" && exerciseRowIsBodyweight(activity, exercise, visible.title);
+    if (!exerciseLogFieldsComplete(visible, mode, { bodyweight })) return;
+    if (bodyweight && fillBodyweightZero(visible)) scheduleAutosave(0);
     void completeRowSubtask();
   }
 
@@ -1352,6 +1369,15 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     event.preventDefault();
     event.stopPropagation();
     if (!suggestionState.pending) return;
+    const visible = readVisiblePayload();
+    const mode = exerciseLogModeForRow(row, exercise);
+    const bodyweight = mode === "strength" && exerciseRowIsBodyweight(activity, exercise, visible.title);
+    // Last-session 0 lb used to render as a blank total-lb field. Accepting
+    // Use should still log a real 0 so the row can auto-complete.
+    if (bodyweight) {
+      const weightInput = row.querySelector("input[name='weight_lbs']");
+      if (weightInput && !fieldIsFilled(weightInput.value)) weightInput.value = "0";
+    }
     controls.markSuggestionAccepted?.();
     writeExerciseUnchecked(activity.activity_id, exercise.exercise_id, false);
     autoCompleteFailed.delete(autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id));
@@ -1683,9 +1709,12 @@ function appendExerciseLogControls(row, activity, exercise) {
   row.append(...controls.elements);
   controls.updateTotal();
   if (draft) setAutosaveStatus(controls.status, "Draft", "is-saving");
+  const savedMode = exerciseLogMode(exercise.title, exercise.logMode);
+  const savedTitle = savedLog.title || exercise.title;
+  const savedBodyweight = savedMode === "strength" && exerciseRowIsBodyweight(activity, exercise, savedTitle);
   if (activity.date === todayKey()
       && !controls.suggestionState?.pending
-      && exerciseLogFieldsComplete(savedLog, exerciseLogMode(exercise.title, exercise.logMode))) {
+      && exerciseLogFieldsComplete(savedLog, savedMode, { bodyweight: savedBodyweight })) {
     const checkbox = row.querySelector('input[type="checkbox"][data-subtask-id]');
     const attemptKey = autoCompleteAttemptKey(activity.activity_id, exercise.exercise_id);
     if (checkbox && !checkbox.checked
