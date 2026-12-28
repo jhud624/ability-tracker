@@ -13,7 +13,9 @@ const {
   unilateralSideUnit,
   formatLoggedReps,
   sidednessTitle,
-  exerciseVolumeFormulaText
+  exerciseVolumeFormulaText,
+  titleLooksBodyweight,
+  strengthWeightOptional
 } = require("../exercise-guidance");
 
 test("check mode is the default for warm-ups, cool-downs, and unloaded mobility", () => {
@@ -185,6 +187,29 @@ test("the load arrow follows the last session, and a plan override wins", () => 
   assert.equal(normalizeProgression(1), undefined);
   assert.equal(prefillFromLog(null), null);
   assert.equal(prefillFromLog({ duration_seconds: 60 }), null);
+});
+
+test("bodyweight last sessions prefill 0 lb and keep weighted work requiring load", () => {
+  assert.deepEqual(
+    prefillFromLog({ weight_lbs: 0, sets: 2, reps: 20 }, "Tibialis raise — 3 between-set bouts of 15-20 reps"),
+    { weight_lbs: "0", sets: "2", reps: "20" }
+  );
+  assert.deepEqual(
+    prefillFromLog({ weight_lbs: null, sets: 3, reps: 15 }, "Pull-ups — 2-3 sets of 10-12 reps, bodyweight"),
+    { weight_lbs: "0", sets: "3", reps: "15" }
+  );
+  assert.deepEqual(
+    prefillFromLog({ weight_lbs: null, sets: 3, reps: 8 }, "Barbell back squat — 3 sets of 8 reps"),
+    { sets: "3", reps: "8" }
+  );
+  assert.equal(titleLooksBodyweight("Tibialis raise — 3 between-set bouts of 15-20 reps"), true);
+  assert.equal(titleLooksBodyweight("Pull-ups — 2-3 sets of 10-12 reps, bodyweight"), true);
+  assert.equal(titleLooksBodyweight("Barbell back squat — 3 sets of 8 reps"), false);
+  assert.equal(strengthWeightOptional("Tibialis raise", { weight_lbs: 0, sets: 2, reps: 20 }), true);
+  assert.equal(strengthWeightOptional("Pull-ups", { weight_lbs: null, sets: 3, reps: 15 }), true);
+  assert.equal(strengthWeightOptional("Barbell back squat", { weight_lbs: 135, sets: 3, reps: 8 }), false);
+  assert.equal(strengthWeightOptional("Step-ups — bodyweight, low box", { weight_lbs: 70, sets: 2, reps: 10 }), false);
+  assert.equal(strengthWeightOptional("Barbell back squat", { weight_lbs: null, sets: 3, reps: 8 }), false);
 });
 
 test("sided prescriptions are detected and labeled as per-side reps", () => {
