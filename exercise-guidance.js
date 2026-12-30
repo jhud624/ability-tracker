@@ -112,6 +112,48 @@ function parseSetRepPrescription(title) {
   };
 }
 
+function durationUnitName(unit) {
+  return /^min/i.test(String(unit || "")) ? "min" : "sec";
+}
+
+// Use the low end of a prescribed range so Use fills a complete hold without
+// treating the top of the range as if it had already been logged.
+function parseDurationPrescription(title) {
+  const text = String(title || "");
+  const range = text.match(/(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?)\b/i);
+  if (range) return { value: range[1], unit: durationUnitName(range[3]) };
+  const single = text.match(/(\d+(?:\.\d+)?)\s*(sec(?:onds?)?|min(?:utes?)?)\b/i);
+  if (single) return { value: single[1], unit: durationUnitName(single[2]) };
+  const cross = parseSetRepPrescription(text);
+  if (cross?.unit) {
+    const low = String(cross.reps).split(/[-–]/)[0];
+    if (low) return { value: low, unit: durationUnitName(cross.unit) };
+  }
+  return null;
+}
+
+function parseRoundPrescription(title) {
+  const text = String(title || "");
+  const cross = parseSetRepPrescription(text);
+  if (cross?.sets) return cross.sets;
+  const named = text.match(/(\d+)(?:\s*[-–]\s*\d+)?\s*(?:sets?|rounds?)\b/i);
+  if (named) return named[1];
+  const times = text.match(/(\d+)\s*[x×]/i);
+  return times ? times[1] : null;
+}
+
+function parseLoadPrescription(title) {
+  const match = String(title || "").match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*(?:lb|lbs|pounds?)\b/i);
+  return match ? match[1] : null;
+}
+
+function durationFieldsFromSeconds(seconds) {
+  const value = Number(seconds || 0);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (value % 60 === 0) return { value: String(value / 60), unit: "min" };
+  return { value: String(value), unit: "sec" };
+}
+
 function exerciseSupportsDuration(title) {
   return /\b(timer|hold|stretch|plank|walk|warmup|warm-up|cooldown|cool-down|reset|circuit|breathing|mobility|sec|second|seconds|min|minute|minutes)\b/i.test(String(title || ""));
 }
@@ -306,6 +348,8 @@ function prefillFromLog(log, title) {
     const number = loggedNumber(log[field]);
     if (number !== null && number > 0) prefill[field] = String(number);
   }
+  const duration = loggedNumber(log.duration_seconds);
+  if (duration !== null && duration > 0) prefill.duration_seconds = String(duration);
   // Older bodyweight logs stored a blank weight. Suggest 0 lb so Use can
   // accept a complete set of fields instead of leaving total lb empty.
   if (prefill.weight_lbs === undefined
@@ -418,10 +462,11 @@ function sessionLogMode(title, explicitMode) {
 
 function exerciseGuidance({ history, activity, title, explicitMode, progression, glossary, suppressPrefill } = {}) {
   const mode = resolveExerciseLogMode(title, explicitMode);
-  if (mode !== "strength") return { mode, prefill: null, cue: null };
+  if (mode === "check") return { mode, prefill: null, cue: null };
   const previous = previousStrengthSession({ history, activity, title, glossary });
-  const cue = progressionCue({ previous, prescriptionTitle: title, explicit: progression });
   const prefill = suppressPrefill ? null : prefillFromLog(previous?.log, title);
+  if (mode !== "strength") return { mode, prefill, cue: null, previous };
+  const cue = progressionCue({ previous, prescriptionTitle: title, explicit: progression });
   return { mode, prefill, cue, previous };
 }
 
@@ -435,6 +480,10 @@ if (typeof module !== "undefined" && module.exports) {
     resolveExerciseLogMode,
     sessionLogMode,
     parseSetRepPrescription,
+    parseDurationPrescription,
+    parseRoundPrescription,
+    parseLoadPrescription,
+    durationFieldsFromSeconds,
     parseRepRange,
     parseRpeTarget,
     isUnilateralExercise,

@@ -505,7 +505,7 @@ test("Today groups each logging mode in one field strip and keeps the Week picke
     const card = document.querySelector(`#today-list [data-exercise-id="${id}"]`);
     const fields = card.querySelector(".exercise-fields");
     assert.deepEqual([...fields.querySelectorAll("input, select")].map(field => field.name), names);
-    assert.equal(fields.querySelector(".suggestion-use").hidden, names.includes("duration_value"));
+    assert.equal(fields.querySelector(".suggestion-use").hidden, false);
     assert.ok(card.querySelector(".exercise-check input[type=checkbox]").labels.length);
     assert.equal(card.querySelector(".exercise-name").textContent, card.elements.title.value);
     assert.ok(card.querySelector(".exercise-target").textContent);
@@ -515,7 +515,7 @@ test("Today groups each logging mode in one field strip and keeps the Week picke
   }
 
   const hold = row(document, "Suitcase hold");
-  assert.match(hold.querySelector(".exercise-last").textContent, /40 lb · 2 × 30 sec\/side/);
+  assert.equal(hold.querySelector(".exercise-last").textContent, "Last time · not logged yet");
   assert.doesNotMatch(hold.querySelector(".exercise-target").textContent, /slow march/);
   const opener = hold.querySelector(".lib-link");
   let scroll = 628;
@@ -537,30 +537,221 @@ test("sided times follow the unit and a failed loaded hold keeps its draft until
   const { window } = dom;
   const { document } = window;
   const hold = row(document, "Suitcase hold");
-  const { duration_value: time, duration_unit: unit, weight_lbs: weight, sets: rounds } = hold.elements;
-  const checkbox = hold.querySelector("[type=checkbox]");
   assert.equal(row(document, "Side plank").querySelector(".duration-field").textContent, "sec / side");
   assert.equal(hold.querySelector(".duration-field").textContent, "sec / side");
-  assert.match(rounds.getAttribute("aria-label"), /Rounds/);
+  assert.match(hold.elements.sets.getAttribute("aria-label"), /Rounds/);
+  assert.equal(hold.elements.duration_value.value, "30");
+  assert.equal(hold.querySelector(".suggestion-use").hidden, false);
+  hold.querySelector(".suggestion-use").click();
+  await waitFor(() => row(document, "Suitcase hold").querySelector("[type=checkbox]").checked === true);
+
+  const accepted = row(document, "Suitcase hold");
+  accepted.querySelector("[type=checkbox]").checked = false;
+  accepted.querySelector("[type=checkbox]").dispatchEvent(new window.Event("change", { bubbles: true }));
+  await waitFor(() => state.active_plan.activities[1].completion.subtasks.hold === false);
+
+  const liveHold = row(document, "Suitcase hold");
+  const time = liveHold.elements.duration_value;
+  const unit = liveHold.elements.duration_unit;
+  const weight = liveHold.elements.weight_lbs;
+  const rounds = liveHold.elements.sets;
   const fetch = window.fetch;
   window.fetch = async () => ({ ok: false, status: 500, json: async () => ({ error: "Offline" }) });
   fillField(window, unit, "min");
-  assert.equal(hold.querySelector(".duration-field").textContent, "min / side");
+  assert.equal(liveHold.querySelector(".duration-field").textContent, "min / side");
   assert.match(time.getAttribute("aria-label"), /per side in minutes/);
   fillField(window, time, "0.5");
   fillField(window, rounds, "12");
   rounds.focus();
   assert.deepEqual([rounds.selectionStart, rounds.selectionEnd], [0, 2]);
-  await waitFor(() => hold.querySelector(".autosave-status.is-error")?.textContent === "Not saved");
+  await waitFor(() => liveHold.querySelector(".autosave-status.is-error")?.textContent === "Not saved");
   const key = "coach_loop_exercise_log_draft:today:hold";
   assert.equal(JSON.parse(window.localStorage.getItem(key)).duration_seconds, "30");
   window.fetch = fetch;
-  fillField(window, rounds, "2");
-  await waitFor(() => hold.querySelector(".autosave-status")?.textContent === "Saved");
-  assert.equal(checkbox.checked, false);
-  fillField(window, weight, "40");
+  fillField(window, rounds, "3");
+  await waitFor(() => row(document, "Suitcase hold").querySelector(".autosave-status")?.textContent === "Saved");
+  fillField(window, row(document, "Suitcase hold").elements.sets, "2");
+  await waitFor(() => String(state.active_plan.activities[1].exercise_logs.hold.sets) === "2");
   await waitFor(() => state.active_plan.activities[1].completion.subtasks.hold);
-  assert.equal(checkbox.checked, true);
+  assert.equal(row(document, "Suitcase hold").querySelector("[type=checkbox]").checked, true);
   assert.equal(window.localStorage.getItem(key), null);
   assert.equal(state.active_plan.activities[1].exercise_logs.hold.duration_seconds, "30");
+});
+
+function timedUseState({ previousLogs = {}, todayTitle = "Full-Body B" } = {}) {
+  return {
+    goals: { primary: "Comeback" },
+    coach_notes: "",
+    streak: { days_without_miss: 1, weeks_without_miss: 1 },
+    gear: [],
+    planning_periods: [],
+    coach_memories: [],
+    exercise_glossary: [],
+    health: { actual_workouts: [] },
+    active_plan: {
+      activities: [
+        {
+          activity_id: "prev",
+          date: "2026-12-17",
+          title: "Full body",
+          type: "strength",
+          required_or_optional: "required",
+          completion: { completed: true, subtasks: {} },
+          subtasks: [
+            { subtask_id: "prev-side", title: "Side plank — 2 x 15-20 sec per side", log_mode: "timed" },
+            { subtask_id: "prev-plank", title: "Plank hold — 2 x 30 sec", log_mode: "timed" },
+            { subtask_id: "prev-wall", title: "Wall sit — 2 minutes", log_mode: "timed" },
+            { subtask_id: "prev-crunch", title: "Cable crunch (kneeling) — 2-3 sets of 12 reps", log_mode: "strength" },
+            { subtask_id: "prev-dips", title: "Bench dips — 2 sets of 8 bodyweight reps", log_mode: "strength" }
+          ],
+          exercise_logs: previousLogs
+        },
+        {
+          activity_id: "today",
+          date: "2026-12-20",
+          title: todayTitle,
+          type: "strength",
+          required_or_optional: "required",
+          completion: { completed: false, subtasks: {} },
+          exercise_logs: {},
+          subtasks: [
+            { subtask_id: "side", title: "Side plank — 2 x 15-20 sec per side", log_mode: "timed" },
+            { subtask_id: "plank", title: "Plank hold — 2 x 30 sec", log_mode: "timed" },
+            { subtask_id: "wall", title: "Wall sit — 2 minutes", log_mode: "timed" },
+            { subtask_id: "crunch", title: "Cable crunch (kneeling) — 2-3 sets of 12 reps", log_mode: "strength" },
+            { subtask_id: "dips", title: "Bench dips — 2 sets of 8 bodyweight reps", log_mode: "strength" },
+            { subtask_id: "cool", title: "Cool-down: supine hamstring stretch — 30 seconds per side" }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+test("timed Use fills last duration when it exists, including per side and minutes", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = timedUseState({
+    previousLogs: {
+      "prev-side": { exercise_id: "prev-side", title: "Side plank", duration_seconds: 20, sets: 2, updated_at: "2026-12-17T18:00:00Z" },
+      "prev-plank": { exercise_id: "prev-plank", title: "Plank hold", duration_seconds: 30, sets: 2, updated_at: "2026-12-17T18:05:00Z" },
+      "prev-wall": { exercise_id: "prev-wall", title: "Wall sit", duration_seconds: 120, sets: 1, updated_at: "2026-12-17T18:10:00Z" },
+      "prev-crunch": { exercise_id: "prev-crunch", title: "Cable crunch (kneeling)", weight_lbs: 90, sets: 2, reps: 10, updated_at: "2026-12-17T18:15:00Z" },
+      "prev-dips": { exercise_id: "prev-dips", title: "Bench dips", weight_lbs: 0, sets: 2, reps: 8, updated_at: "2026-12-17T18:20:00Z" }
+    }
+  });
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const side = row(document, "Side plank");
+    assert.equal(side.elements.duration_value.value, "20");
+    assert.equal(side.elements.duration_unit.value, "sec");
+    assert.equal(side.elements.sets.value, "2");
+    assert.equal(side.elements.duration_value.classList.contains("is-prefill"), true);
+    assert.equal(side.elements.sets.classList.contains("is-prefill"), true);
+    assert.equal(side.querySelector(".duration-field").textContent, "sec / side");
+    assert.equal(side.querySelector(".suggestion-use").hidden, false);
+    assert.equal(side.querySelector("input[type='checkbox']").checked, false);
+    assert.equal(side.querySelector(".exercise-last").textContent, "Last time · not logged yet");
+
+    const plank = row(document, "Plank hold");
+    assert.equal(plank.elements.duration_value.value, "30");
+    assert.equal(plank.elements.sets.value, "2");
+    assert.equal(plank.querySelector(".duration-field").textContent, "time");
+    assert.equal(plank.querySelector(".suggestion-use").hidden, false);
+
+    const wall = row(document, "Wall sit");
+    assert.equal(wall.elements.duration_value.value, "2");
+    assert.equal(wall.elements.duration_unit.value, "min");
+    assert.equal(wall.elements.sets.value, "1");
+    assert.equal(wall.querySelector(".suggestion-use").hidden, false);
+
+    const crunch = row(document, "Cable crunch");
+    assert.equal(crunch.elements.weight_lbs.value, "90");
+    assert.equal(crunch.querySelector(".suggestion-use").hidden, false);
+    const dips = row(document, "Bench dips");
+    assert.equal(dips.elements.weight_lbs.value, "0");
+    assert.equal(dips.querySelector(".suggestion-use").hidden, false);
+    assert.equal(row(document, "Cool-down: supine hamstring stretch").querySelector("input[name='duration_value']"), null);
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(calls.some((call) => call.method === "POST" && call.url.includes("/exercise-log")), false);
+    assert.equal(side.querySelector("input[type='checkbox']").checked, false);
+
+    side.querySelector(".suggestion-use").click();
+    await waitFor(() => row(document, "Side plank").querySelector("input[type='checkbox']").checked === true);
+    const saved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "side").body);
+    assert.equal(String(saved.duration_seconds), "20");
+    assert.equal(String(saved.sets), "2");
+    await waitFor(() => /20 sec\/side/.test(row(document, "Side plank").querySelector(".exercise-last").textContent));
+    assert.equal(row(document, "Side plank").querySelector(".suggestion-use").hidden, true);
+
+    plank.querySelector(".suggestion-use").click();
+    await waitFor(() => row(document, "Plank hold").querySelector("input[type='checkbox']").checked === true);
+    const plankSaved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "plank").body);
+    assert.equal(String(plankSaved.duration_seconds), "30");
+    await waitFor(() => /2 × 30 sec/.test(row(document, "Plank hold").querySelector(".exercise-last").textContent));
+    assert.doesNotMatch(row(document, "Plank hold").querySelector(".exercise-last").textContent, /side/);
+
+    wall.querySelector(".suggestion-use").click();
+    await waitFor(() => row(document, "Wall sit").querySelector("input[type='checkbox']").checked === true);
+    const wallSaved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "wall").body);
+    assert.equal(String(wallSaved.duration_seconds), "120");
+    assert.equal(String(wallSaved.sets), "1");
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
+});
+
+test("timed Use falls back to the prescription when last time has no duration", async () => {
+  const previousTZ = process.env.TZ;
+  process.env.TZ = "UTC";
+  const calls = [];
+  const state = timedUseState({
+    previousLogs: {
+      "prev-side": { exercise_id: "prev-side", title: "Side plank", sets: 2, duration_seconds: null, updated_at: "2026-12-17T18:00:00Z" },
+      "prev-plank": { exercise_id: "prev-plank", title: "Plank hold", sets: 2, updated_at: "2026-12-17T18:05:00Z" }
+    }
+  });
+  const dom = await loadDashboard(state, calls);
+
+  try {
+    const { document } = dom.window;
+    const side = row(document, "Side plank");
+    assert.equal(side.elements.duration_value.value, "15");
+    assert.equal(side.elements.duration_unit.value, "sec");
+    assert.equal(side.elements.sets.value, "2");
+    assert.equal(side.querySelector(".suggestion-use").hidden, false);
+    assert.equal(side.querySelector("input[type='checkbox']").checked, false);
+    assert.equal(side.querySelector(".exercise-last").textContent, "Last time · not logged yet");
+
+    const plank = row(document, "Plank hold");
+    assert.equal(plank.elements.duration_value.value, "30");
+    assert.equal(plank.elements.sets.value, "2");
+
+    const wall = row(document, "Wall sit");
+    assert.equal(wall.elements.duration_value.value, "2");
+    assert.equal(wall.elements.duration_unit.value, "min");
+    assert.equal(wall.elements.sets.value, "1");
+    assert.equal(wall.querySelector(".exercise-last").textContent, "");
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(calls.some((call) => call.method === "POST" && call.url.includes("/exercise-log")), false);
+
+    side.querySelector(".suggestion-use").click();
+    await waitFor(() => row(document, "Side plank").querySelector("input[type='checkbox']").checked === true);
+    const saved = JSON.parse(calls.find((call) => call.method === "POST" && call.url.includes("/exercise-log") && JSON.parse(call.body).exercise_id === "side").body);
+    assert.equal(String(saved.duration_seconds), "15");
+    assert.equal(String(saved.sets), "2");
+    await waitFor(() => row(document, "Side plank").querySelector(".exercise-last").textContent === "Last: 2 sets");
+    assert.doesNotMatch(row(document, "Side plank").querySelector(".exercise-last").textContent, /15/);
+  } finally {
+    dom.window.close();
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
 });
