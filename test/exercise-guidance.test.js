@@ -9,6 +9,11 @@ const {
   progressionCue,
   normalizeProgression,
   parseRepRange,
+  parseDurationPrescription,
+  parseRoundPrescription,
+  parseLoadPrescription,
+  durationFieldsFromSeconds,
+  exerciseGuidance,
   isUnilateralExercise,
   unilateralRepsLabel,
   unilateralSideUnit,
@@ -197,7 +202,53 @@ test("the load arrow follows the last session, and a plan override wins", () => 
   assert.equal(normalizeProgression(["up"]), undefined);
   assert.equal(normalizeProgression(1), undefined);
   assert.equal(prefillFromLog(null), null);
-  assert.equal(prefillFromLog({ duration_seconds: 60 }), null);
+  assert.deepEqual(prefillFromLog({ duration_seconds: 60 }), { duration_seconds: "60" });
+});
+
+test("timed last sessions keep duration and rounds for the next suggestion", () => {
+  assert.deepEqual(parseDurationPrescription("Side plank — 2 x 15-20 sec per side"), { value: "15", unit: "sec" });
+  assert.deepEqual(parseDurationPrescription("Plank hold — 2 x 30 sec"), { value: "30", unit: "sec" });
+  assert.deepEqual(parseDurationPrescription("Wall sit — 2 minutes"), { value: "2", unit: "min" });
+  assert.equal(parseRoundPrescription("Side plank — 2 x 15-20 sec per side"), "2");
+  assert.equal(parseRoundPrescription("Wall sit — 2 minutes"), null);
+  assert.equal(parseLoadPrescription("Suitcase hold — 25-30 seconds per side at about 35-50 lb"), "35");
+  assert.deepEqual(durationFieldsFromSeconds(20), { value: "20", unit: "sec" });
+  assert.deepEqual(durationFieldsFromSeconds(120), { value: "2", unit: "min" });
+  assert.deepEqual(
+    prefillFromLog({ duration_seconds: 20, sets: 2 }, "Side plank — 2 x 15-20 sec per side"),
+    { sets: "2", duration_seconds: "20" }
+  );
+
+  const history = [{
+    activity_id: "prev-core",
+    date: "2026-12-23",
+    subtasks: [
+      { subtask_id: "prev-side", title: "Side plank — 2 x 15-20 sec per side" },
+      { subtask_id: "prev-hold", title: "Hollow hold — 30 sec" }
+    ],
+    exercise_logs: {
+      "prev-side": { title: "Side plank", sets: 2, duration_seconds: null },
+      "prev-hold": { title: "Hollow hold", duration_seconds: 30 }
+    }
+  }];
+  const today = { activity_id: "today-core", date: "2026-12-30" };
+  const side = exerciseGuidance({
+    history,
+    activity: today,
+    title: "Side plank — 2 x 15-20 sec per side",
+    explicitMode: "timed"
+  });
+  assert.equal(side.mode, "timed");
+  assert.deepEqual(side.prefill, { sets: "2" });
+  assert.equal(side.previous.log.duration_seconds, null);
+
+  const hold = exerciseGuidance({
+    history,
+    activity: today,
+    title: "Hollow hold — 30 sec",
+    explicitMode: "timed"
+  });
+  assert.deepEqual(hold.prefill, { duration_seconds: "30" });
 });
 
 test("bodyweight last sessions prefill 0 lb and keep weighted work requiring load", () => {

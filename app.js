@@ -995,8 +995,19 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   });
   const unilateral = isUnilateralExercise(sideTitle);
   const repsLabel = unilateralRepsLabel(sideTitle);
-  const weightValue = suggestedFieldValue(log.weight_lbs, prefill?.weight_lbs);
-  const setsValue = suggestedFieldValue(log.sets, prefill?.sets);
+  const untouched = !fieldIsFilled(log.weight_lbs)
+    && !fieldIsFilled(log.sets)
+    && !fieldIsFilled(log.reps)
+    && !Number(log.duration_seconds || 0);
+  const timedMode = mode === "timed" || mode === "loaded-timed";
+  const prescribedDuration = untouched && timedMode ? parseDurationPrescription(prescriptionTitle) : null;
+  const prescribedRounds = untouched && timedMode ? parseRoundPrescription(prescriptionTitle) : null;
+  const prescribedLoad = untouched && mode === "loaded-timed" ? parseLoadPrescription(prescriptionTitle) : null;
+  const lastDuration = timedMode ? durationFieldsFromSeconds(prefill?.duration_seconds) : null;
+  const suggestedDuration = lastDuration || prescribedDuration;
+  const suggestedRounds = prefill?.sets || prescribedRounds || (suggestedDuration ? "1" : "");
+  const weightValue = suggestedFieldValue(log.weight_lbs, prefill?.weight_lbs || prescribedLoad);
+  const setsValue = suggestedFieldValue(log.sets, timedMode ? suggestedRounds : prefill?.sets);
   const repsValue = suggestedFieldValue(log.reps, prefill?.reps);
   const weight = createExerciseNumberField(exercise, "weight_lbs", "total lb", {
     title: "Total weight used per rep, including both sides or both dumbbells.",
@@ -1021,7 +1032,6 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   sets.label.classList.add("field-sets");
   reps.label.classList.add("field-reps");
   if (weightValue.suggested) weight.input.classList.add("is-prefill");
-  if (setsValue.suggested) sets.input.classList.add("is-prefill");
   if (repsValue.suggested) reps.input.classList.add("is-prefill");
   if (prescription) {
     sets.input.placeholder = prescription.sets;
@@ -1045,19 +1055,22 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     timeUnit.append(option);
   });
   const savedSeconds = Number(log.duration_seconds || 0);
-  if (savedSeconds) {
-    if (savedSeconds % 60 === 0) {
-      timeInput.value = savedSeconds / 60;
-      timeUnit.value = "min";
-    } else {
-      timeInput.value = savedSeconds;
-      timeUnit.value = "sec";
-    }
+  const savedDuration = durationFieldsFromSeconds(savedSeconds);
+  let timeSuggested = false;
+  if (savedDuration) {
+    timeInput.value = savedDuration.value;
+    timeUnit.value = savedDuration.unit;
+  } else if (suggestedDuration) {
+    timeInput.value = suggestedDuration.value;
+    timeUnit.value = suggestedDuration.unit;
+    timeSuggested = true;
+    timeInput.classList.add("is-prefill");
   } else {
     timeUnit.value = /\b(sec|second|seconds)\b/i.test(prescriptionTitle) ? "sec" : "min";
     const suggested = prescriptionTitle.match(/(\d+(?:\.\d+)?)\s*(?:min|minute|sec|second)/i);
     if (suggested) timeInput.placeholder = suggested[1];
   }
+  if (setsValue.suggested) sets.input.classList.add("is-prefill");
   if (!exercise.compact) {
     const timeWrap = document.createElement("span");
     timeWrap.className = "duration-inputs";
@@ -1075,8 +1088,14 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   }
 
   const suggestionState = {
-    pending: Boolean(weightValue.suggested || setsValue.suggested || repsValue.suggested)
+    pending: Boolean(weightValue.suggested || setsValue.suggested || repsValue.suggested || timeSuggested),
+    fromHistory: Boolean(prefill)
   };
+  const suggestionComplete = mode === "timed"
+    ? fieldIsFilled(timeInput.value) && fieldIsFilled(sets.input.value)
+    : mode === "loaded-timed"
+      ? fieldIsFilled(timeInput.value) && fieldIsFilled(weight.input.value) && fieldIsFilled(sets.input.value)
+      : true;
 
   const total = document.createElement("span");
   total.className = "exercise-total";
@@ -1090,8 +1109,12 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   useButton.type = "button";
   useButton.className = "suggestion-use";
   useButton.textContent = "Use";
-  useButton.setAttribute("aria-label", "Log the suggested weight, sets, and reps");
-  useButton.hidden = !suggestionState.pending;
+  useButton.setAttribute("aria-label", mode === "timed"
+    ? "Log the suggested time and rounds"
+    : mode === "loaded-timed"
+      ? "Log the suggested time, weight, and rounds"
+      : "Log the suggested weight, sets, and reps");
+  useButton.hidden = !suggestionState.pending || !suggestionComplete;
 
   const status = document.createElement("span");
   status.setAttribute("role", "status");
@@ -1117,7 +1140,16 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     total.textContent = value ? `${value.toLocaleString()} lb` : time || "";
     total.classList.toggle("is-prefill", suggestionState.pending && Boolean(value || time));
     if (suggestionState.pending) {
-      last.textContent = "Last time · not logged yet";
+      last.textContent = suggestionState.fromHistory
+        ? "Last time · not logged yet"
+        : lastExerciseLogText(
+          lastExerciseLogFor(activity, { ...exercise, title: current.title }),
+          sidednessTitle({
+            prescriptionTitle,
+            selectedTitle: current.title || selectedTitle
+          }),
+          exercise.compact
+        );
       return;
     }
     last.textContent = lastExerciseLogText(
@@ -1133,7 +1165,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   function markSuggestionAccepted() {
     if (!suggestionState.pending) return;
     suggestionState.pending = false;
-    [weight.input, sets.input, reps.input].forEach((input) => input.classList.remove("is-prefill"));
+    [weight.input, sets.input, reps.input, timeInput].forEach((input) => input.classList.remove("is-prefill"));
     useButton.hidden = true;
     updateTotal();
   }
@@ -1247,7 +1279,7 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
   controls.payload = () => {
     const visible = readVisiblePayload();
     if (!suggestionState.pending) return visible;
-    return { ...visible, weight_lbs: "", sets: "", reps: "" };
+    return { ...visible, weight_lbs: "", sets: "", reps: "", duration_seconds: "" };
   };
   // A newly rendered empty row has a title even when the user has not entered
   // anything. Use that pristine payload as the baseline so visibility/pagehide
@@ -1438,7 +1470,7 @@ function attachExerciseLogAutosave(row, activity, exercise, controls, savedLog =
     // Suggested numbers are not part of that draft.
     if (suggestionState.pending) {
       controls.inputs.forEach((input) => {
-        if (input.name === "weight_lbs" || input.name === "sets" || input.name === "reps") input.value = "";
+        if (input.name === "weight_lbs" || input.name === "sets" || input.name === "reps" || input.name === "duration_value") input.value = "";
       });
       controls.markSuggestionAccepted?.();
     }

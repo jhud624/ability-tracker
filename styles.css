@@ -2501,10 +2501,17 @@ input, select, textarea { min-width: 0; max-width: 100%; }
   padding: 6px;
 }
 #today-list .suggestion-use {
+  flex: 0 0 auto;
+  min-width: 52px;
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--muted);
   border-radius: 2px;
+}
+#today-list .exercise-fields select.is-prefill,
+#today-list .exercise-fields input.is-prefill {
+  color: var(--muted);
+  font-style: italic;
 }
 #today-list .exercise-log-meta {
   display: flex;
