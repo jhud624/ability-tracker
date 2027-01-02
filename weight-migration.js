@@ -1,7 +1,7 @@
 // Converts exercise logs saved before weights were entered per side.
 // The rules live in exercise-guidance.js, shared with the browser; this file
 // walks the store. migrateStore runs it on every read and write.
-const { exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis } = require("./exercise-guidance");
+const { exerciseLogVolume, movementNameText, normalizeWeightBasis, withExerciseWeightBasis } = require("./exercise-guidance");
 
 const WEIGHT_BASIS_VERSION = 1;
 
@@ -13,6 +13,20 @@ const CONFIRMED_PER_SIDE_LOGS = [
   { date: "2026-11-18", activity_id: "act-2026-11-18-fullbody-b-goblet", exercise_id: "st-2026-11-18-hammer-curl", weight_lbs: 35 },
   { date: "2026-12-02", activity_id: "act-2026-12-02-fullbody-b-goblet", exercise_id: "st-2026-12-02-hammer-curl", weight_lbs: 35 },
   { date: "2026-12-26", activity_id: "act-2026-12-26-fullbody-b-reduced", exercise_id: "st-2026-12-26-hammer-curl", weight_lbs: 35 }
+];
+
+// Six totals the rules below cannot settle, decided by the athlete one by one.
+// "per_side" was a pair and is halved; "total" keeps its number. Their titles
+// suggest the other basis or several movements, so the decision is stored on
+// the log as confirmed_weight_basis. Do not widen the list into title rules.
+const CONFIRMED_BASIS_LOGS = [
+  { date: "2026-07-10", activity_id: "act-2026-07-10-upper-arms-core-back", exercise_id: "act-2026-07-10-upper-arms-core-back-11", movement: "Cable curl or incline dumbbell curl", weight_lbs: 40, basis: "per_side" },
+  { date: "2026-07-10", activity_id: "act-2026-07-10-upper-arms-core-back", exercise_id: "act-2026-07-10-upper-arms-core-back-6", movement: "Chest-supported dumbbell row or cable row", weight_lbs: 70, basis: "per_side" },
+  // Planned for Aug 7, although its activity id says Aug 6.
+  { date: "2026-08-07", activity_id: "act-2026-08-06-lower-body-hips-back-health", exercise_id: "2026-08-07-db-plank-pull-through", movement: "CORE 3 — Dumbbell plank pull-through", weight_lbs: 35, basis: "total" },
+  { date: "2026-08-10", activity_id: "act-2026-08-10-back-arms-core-combined", exercise_id: "st-2026-08-10-ql-extension", movement: "Finisher: ATG QL extension", weight_lbs: 15, basis: "total" },
+  { date: "2026-12-20", activity_id: "act-2026-12-20-strength-optional-full-body-b-comeback-primer-light-g", exercise_id: "st-2026-12-20-low-row", movement: "Seated low-pulley row (or chest-supported dumbbell row)", weight_lbs: 90, basis: "total" },
+  { date: "2026-12-26", activity_id: "act-2026-12-26-fullbody-b-reduced", exercise_id: "st-2026-12-26-t-bar-row", movement: "T-bar row (rack landmine) or chest-supported dumbbell row", weight_lbs: 135, basis: "total" }
 ];
 
 // The planned date, or the one in the activity id once the plan is gone.
@@ -32,6 +46,17 @@ function isConfirmedPerSide(log, plans, activityId, exerciseId) {
     && Number(log.weight_lbs) === confirmed.weight_lbs
     && /hammer curl/i.test(log.title || "")
     && activityDate(plans, activityId) === confirmed.date;
+}
+
+// The confirmed basis, or undefined when the log is not one of the six or no
+// longer holds what was confirmed.
+function confirmedBasisFor(log, plans, activityId, exerciseId) {
+  const confirmed = CONFIRMED_BASIS_LOGS.find((item) => item.activity_id === activityId && item.exercise_id === exerciseId);
+  const matches = confirmed
+    && Number(log.weight_lbs) === confirmed.weight_lbs
+    && movementNameText(log.title).toLowerCase() === confirmed.movement.toLowerCase()
+    && activityDate(plans, activityId) === confirmed.date;
+  return matches ? confirmed.basis : undefined;
 }
 
 function keepAsPerSide(log) {
@@ -87,8 +112,16 @@ function migrateExerciseWeights(store) {
     for (const [exerciseId, log] of Object.entries(logs || {})) {
       if (!log || typeof log !== "object") continue;
       let current = log;
-      if (!normalizeWeightBasis(log.weight_basis)) {
-        if (isConfirmedPerSide(log, store.plans, activityId, exerciseId)) {
+      const unmarked = !normalizeWeightBasis(log.weight_basis);
+      // A flagged log still holds its old total, so a decision can settle it
+      // after an earlier conversion too.
+      const confirmed = unmarked || log.weight_review
+        ? confirmedBasisFor(log, store.plans, activityId, exerciseId)
+        : undefined;
+      if (unmarked || confirmed) {
+        if (confirmed) {
+          current = migrateLog({ ...log, confirmed_weight_basis: confirmed });
+        } else if (isConfirmedPerSide(log, store.plans, activityId, exerciseId)) {
           current = keepAsPerSide(log);
         } else {
           titles = titles || plannedExerciseTitles(store.plans);

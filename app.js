@@ -598,7 +598,7 @@ function lastExerciseLogFor(activity, exercise) {
 
 function lastExerciseLogText(log, title, compact) {
   if (!log) return "";
-  const reps = formatLoggedReps(log.reps, title || log.title);
+  const reps = formatLoggedReps(log.reps, title || log.title, confirmedWeightBasis(log));
   const loggedWeight = formatLoggedWeight(log, title || log.title, (value) => compactNumber(value, 2));
   if (compact) {
     const duration = formatDuration(log.duration_seconds);
@@ -811,10 +811,13 @@ function readExerciseDraft(activityId, exerciseId) {
 
 // Drafts left by an older version have no weight_basis and hold a total.
 // Convert them once, by the same rules the server uses for saved logs.
-function upgradeExerciseDraft(activityId, exercise) {
+function upgradeExerciseDraft(activityId, exercise, savedLog) {
   const draft = readExerciseDraft(activityId, exercise.exercise_id);
   if (!draft || typeof draft !== "object" || normalizeWeightBasis(draft.weight_basis)) return draft;
-  const upgraded = withExerciseWeightBasis(draft, exercise.title);
+  const upgraded = withExerciseWeightBasis({
+    ...draft,
+    confirmed_weight_basis: confirmedWeightBasis(savedLog, draft)
+  }, exercise.title);
   if (upgraded.weight_lbs !== undefined) upgraded.weight_lbs = String(upgraded.weight_lbs ?? "");
   writeExerciseDraft(activityId, upgraded);
   return upgraded;
@@ -1003,8 +1006,9 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     prescriptionTitle,
     selectedTitle: loggedTitle || selectedTitle
   });
-  const unilateral = isUnilateralExercise(sideTitle);
-  const repsLabel = unilateralRepsLabel(sideTitle);
+  const confirmedBasis = confirmedWeightBasis(log);
+  const unilateral = repsArePerSide(sideTitle, confirmedBasis);
+  const repsLabel = unilateralRepsLabel(sideTitle, confirmedBasis);
   const untouched = !fieldIsFilled(log.weight_lbs)
     && !fieldIsFilled(log.sets)
     && !fieldIsFilled(log.reps)
@@ -1019,9 +1023,10 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   // A saved total that could not be split stays visible as a placeholder. A
   // flagged total is saved back untouched, with its reason, until somebody
   // types a weight. That holds through drafts, reloads, and swaps.
-  const cardBasis = weightBasisForTitle(sideTitle);
+  const cardBasis = confirmedBasis || weightBasisForTitle(sideTitle);
+  const weightPerSide = cardBasis === "per_side";
   const hasWeight = Number(log.weight_lbs) > 0;
-  const savedWeight = hasWeight ? weightForTitle(log, sideTitle, exercise.title) : log.weight_lbs;
+  const savedWeight = hasWeight && !confirmedBasis ? weightForTitle(log, sideTitle, exercise.title) : log.weight_lbs;
   const unsplitTotal = hasWeight && savedWeight === null ? String(log.weight_lbs) : "";
   const weightReview = hasWeight && (log.weight_review || (unsplitTotal && ambiguousTotalReason(log, exercise.title)));
   let weightRetyped = false;
@@ -1030,13 +1035,13 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     : suggestedFieldValue(savedWeight, prefill?.weight_lbs || prescribedLoad);
   const setsValue = suggestedFieldValue(log.sets, timedMode ? suggestedRounds : prefill?.sets);
   const repsValue = suggestedFieldValue(log.reps, prefill?.reps);
-  const weight = createExerciseNumberField(exercise, "weight_lbs", weightLabel(sideTitle), {
-    title: unilateral
+  const weight = createExerciseNumberField(exercise, "weight_lbs", weightLabel(sideTitle, confirmedBasis), {
+    title: weightPerSide
       ? "Weight on each side, such as one dumbbell of a pair, not both sides combined."
       : "Total weight used per rep, including both sides or both dumbbells.",
     inputMode: "decimal",
     placeholder: unsplitTotal ? `${unsplitTotal} total` : "lb",
-    ariaLabel: unilateral
+    ariaLabel: weightPerSide
       ? `Weight per side in pounds for ${selectedTitle}`
       : `Total weight used in pounds for ${selectedTitle}`,
     value: weightValue.value
@@ -1124,7 +1129,7 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
 
   const total = document.createElement("span");
   total.className = "exercise-total";
-  total.title = exerciseVolumeFormulaText(sideTitle);
+  total.title = exerciseVolumeFormulaText(sideTitle, confirmedBasis);
   if (suggestionState.pending) total.classList.add("is-prefill");
 
   const last = document.createElement("span");
@@ -1153,7 +1158,8 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
     if (weightReview && !weightRetyped) {
       return { weight_lbs: String(log.weight_lbs), weight_basis: "total", weight_review: weightReview };
     }
-    const basis = weightBasisForTitle(sidednessTitle({ prescriptionTitle, selectedTitle: title }));
+    const basis = confirmedWeightBasis(log, { title })
+      || weightBasisForTitle(sidednessTitle({ prescriptionTitle, selectedTitle: title }));
     const number = Number(entered);
     if (basis === cardBasis || !fieldIsFilled(entered) || !Number.isFinite(number)) {
       return { weight_lbs: entered, weight_basis: basis };
@@ -1819,14 +1825,15 @@ function renderExerciseLogs(activity, container, compact) {
 }
 
 function appendExerciseLogControls(row, activity, exercise) {
-  const draft = upgradeExerciseDraft(activity.activity_id, exercise);
   const savedLog = activity.exercise_logs?.[exercise.exercise_id] || {};
+  const draft = upgradeExerciseDraft(activity.activity_id, exercise, savedLog);
   const log = {
     ...savedLog,
     // A draft carries its own weight_review while its weight is still a flagged
     // total. Without one, somebody has typed a weight.
     ...(draft ? { weight_review: undefined } : {}),
-    ...exerciseDraftFields(draft)
+    ...exerciseDraftFields(draft),
+    confirmed_weight_basis: confirmedWeightBasis(savedLog, draft || savedLog)
   };
   const guidance = guidanceForExercise(activity, exercise, savedLog, draft);
   const controls = createExerciseLogControls(activity, exercise, log, guidance);

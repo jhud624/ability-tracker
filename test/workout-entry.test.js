@@ -928,3 +928,65 @@ test("a flagged total stays unsplit through a failed save, a reload, and a swap 
     assert.deepEqual([last().weight_lbs, last().weight_review], ["35", undefined]);
   }
 });
+
+test("a log with a confirmed basis labels its own card and Last line by that basis, through edits and drafts", async (t) => {
+  // [title, weight, basis, labels, Last line on another day's card]
+  const cases = [
+    ["Cable curl or incline dumbbell curl — 2x10–15", 20, "per_side", ["lb / side", "reps / side"], "Last: 20 lb/side · 3 × 10/side"],
+    ["Chest-supported dumbbell row or cable row — 3x8–12", 35, "per_side", ["lb / side", "reps / side"], "Last: 35 lb/side · 3 × 10/side"],
+    ["CORE 3 — Dumbbell plank pull-through — 3x8-10 drags per side; keep hips square", 35, "total", ["total lb", "reps / side"], "Last: 35 lb total · 3 × 10/side"],
+    ["Finisher: ATG QL extension — 2x6-8 each side, gentle controlled range", 15, "total", ["total lb", "reps / side"], "Last: 15 lb total · 3 × 10/side"],
+    ["Seated low-pulley row (or chest-supported dumbbell row)", 90, "total", ["total lb", "reps"], "Last: 90 lb total · 3 × 10 reps"],
+    ["T-bar row (rack landmine) or chest-supported dumbbell row", 135, "total", ["total lb", "reps"], "Last: 135 lb · 3 × 10 reps"]
+  ];
+  for (const [title, weight, basis, labels, lastLine] of cases) {
+    const settled = { exercise_id: "x", title, weight_lbs: weight, weight_basis: basis, confirmed_weight_basis: basis, sets: 3, reps: 10 };
+    const volume = (sets) => `${(weight * sets * 10 * (basis === "per_side" ? 2 : 1)).toLocaleString()} lb`;
+    const stateWith = (previousLogs, logs) => {
+      const state = timedUseState({ previousLogs });
+      state.active_plan.activities[0].subtasks = [{ subtask_id: "x", title }];
+      state.active_plan.activities[1].subtasks = [{ subtask_id: "x", title, log_mode: "strength" }];
+      state.active_plan.activities[1].exercise_logs = logs;
+      return state;
+    };
+    const open = async (...args) => {
+      const dom = await loadDashboard(...args);
+      t.after(() => dom.window.close());
+      const card = () => dom.window.document.querySelector("#today-list [data-exercise-id='x']");
+      return { dom, card, text: (name) => card().querySelector(name).textContent };
+    };
+    const assertOwnCard = ({ card, text }, sets) => {
+      assert.deepEqual([".field-weight", ".field-reps"].map((name) => card().querySelector(name).childNodes[0].textContent), labels, title);
+      assert.deepEqual([card().elements.weight_lbs.value, card().elements.weight_lbs.placeholder], [String(weight), "lb"], title);
+      assert.match(card().elements.weight_lbs.getAttribute("aria-label"), basis === "per_side" ? /^Weight per side/ : /^Total weight/);
+      assert.equal(text(".exercise-total"), volume(sets), title);
+    };
+
+    const calls = [];
+    const own = await open(stateWith({}, { x: settled }), calls);
+    assertOwnCard(own, 3);
+    fillField(own.dom.window, own.card().elements.sets, "4");
+    await waitFor(() => exerciseLogPosts(calls).length);
+    const post = exerciseLogPosts(calls).at(-1);
+    assert.deepEqual([post.weight_lbs, post.weight_basis, post.weight_review, post.sets], [String(weight), basis, undefined, "4"], title);
+
+    // Unsaved edits: one from this version, one from before weight_basis.
+    const edited = { exercise_id: "x", title, sets: "4", reps: "10", duration_seconds: "" };
+    for (const draft of [
+      { ...edited, weight_lbs: String(weight), weight_basis: basis },
+      { ...edited, weight_lbs: String(basis === "per_side" ? weight * 2 : weight) }
+    ]) {
+      assertOwnCard(await open(stateWith({}, { x: settled }), [], { x: draft }), 4);
+    }
+
+    const later = await open(stateWith({ x: settled }, {}));
+    if (later.card().querySelector(".suggestion-use").hidden) {
+      assert.equal(later.card().elements.weight_lbs.value, "", "nothing is suggested in the other unit");
+    } else {
+      assert.equal(later.card().elements.weight_lbs.value, String(weight), title);
+      fillField(later.dom.window, later.card().elements.sets, "3");
+    }
+    await waitFor(() => /^Last:/.test(later.text(".exercise-last")));
+    assert.equal(later.text(".exercise-last"), lastLine);
+  }
+});

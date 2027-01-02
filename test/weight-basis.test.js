@@ -193,6 +193,163 @@ test("a confirmed log that no longer matches what was confirmed follows the norm
   assert.deepEqual(migrateStore(entered).exercise_logs, entered.exercise_logs);
 });
 
+// The six totals the athlete settled one by one.
+const SETTLED_LOGS = [
+  { date: "2026-07-10", activity: "act-2026-07-10-upper-arms-core-back", id: "act-2026-07-10-upper-arms-core-back-11", title: "Cable curl or incline dumbbell curl — 2x10–15", old: 40, weight: 20, basis: "per_side", shown: "20 lb/side", reps: "10 reps/side" },
+  { date: "2026-07-10", activity: "act-2026-07-10-upper-arms-core-back", id: "act-2026-07-10-upper-arms-core-back-6", title: "Chest-supported dumbbell row or cable row — 3x8–12", old: 70, weight: 35, basis: "per_side", shown: "35 lb/side", reps: "10 reps/side" },
+  { date: "2026-08-07", activity: "act-2026-08-06-lower-body-hips-back-health", id: "2026-08-07-db-plank-pull-through", title: "CORE 3 — Dumbbell plank pull-through — 3x8-10 drags per side; keep hips square and resist rotation hard", old: 35, weight: 35, basis: "total", shown: "35 lb total", reps: "10 reps/side" },
+  { date: "2026-08-10", activity: "act-2026-08-10-back-arms-core-combined", id: "st-2026-08-10-ql-extension", title: "Finisher: ATG QL extension — 2x6-8 each side, gentle controlled range", old: 15, weight: 15, basis: "total", shown: "15 lb total", reps: "10 reps/side" },
+  { date: "2026-12-20", activity: "act-2026-12-20-strength-optional-full-body-b-comeback-primer-light-g", id: "st-2026-12-20-low-row", title: "Seated low-pulley row (or chest-supported dumbbell row)", old: 90, weight: 90, basis: "total", shown: "90 lb total", reps: "10" },
+  { date: "2026-12-26", activity: "act-2026-12-26-fullbody-b-reduced", id: "st-2026-12-26-t-bar-row", title: "T-bar row (rack landmine) or chest-supported dumbbell row", old: 135, weight: 135, basis: "total", shown: "135 lb", reps: "10" }
+];
+
+function settledStore({ date, planTitle, log: changes = {} } = {}) {
+  const store = storeWith({});
+  for (const item of SETTLED_LOGS) {
+    let activity = store.plans[0].activities.find((entry) => entry.activity_id === item.activity);
+    if (!activity) {
+      activity = { activity_id: item.activity, date: date || item.date, title: "Lift", type: "strength", subtasks: [] };
+      store.plans[0].activities.push(activity);
+    }
+    activity.subtasks.push({ subtask_id: item.id, title: planTitle || item.title });
+    store.exercise_logs[item.activity] = {
+      ...store.exercise_logs[item.activity],
+      [item.id]: { exercise_id: item.id, title: item.title, weight_lbs: item.old, sets: 3, reps: 10, total_weight_lbs: item.old * 30, ...changes }
+    };
+  }
+  return store;
+}
+
+const settledLog = (store, item) => store.exercise_logs[item.activity][item.id];
+
+test("the six settled totals are converted or kept as decided, without a flag", () => {
+  const store = settledStore();
+  const original = clone(store);
+  const first = migrateStore(store);
+  for (const item of SETTLED_LOGS) {
+    const log = settledLog(first, item);
+    assert.deepEqual(
+      [log.title, log.weight_lbs, log.weight_basis, log.confirmed_weight_basis, log.converted_from_total_lbs],
+      [item.title, item.weight, item.basis, item.basis, item.basis === "per_side" ? item.old : undefined],
+      item.id
+    );
+    assert.equal("weight_review" in log, false, item.id);
+    // Both conversions keep their volume: half the weight, two sides.
+    assert.deepEqual([log.total_weight_lbs, exerciseLogVolume(log)], [item.old * 30, item.old * 30], item.id);
+    assert.equal(formatLoggedWeight(log, log.title), item.shown);
+    assert.equal(weightLabel(log.title, item.basis), item.basis === "per_side" ? "lb / side" : "total lb");
+  }
+  assert.deepEqual(first.weight_basis_review, []);
+  assert.deepEqual(store.exercise_logs, original.exercise_logs, "the input store is not changed");
+
+  assert.deepEqual(migrateStore(migrateStore(clone(first))).exercise_logs, first.exercise_logs);
+  assert.deepEqual(migrateStore(clone(original)).exercise_logs, first.exercise_logs, "an old backup converts to the same result");
+  // A store converted before the decisions holds the same totals with a flag.
+  const flagged = settledStore({ log: { weight_basis: "total", weight_review: "mixed_alternatives" } });
+  assert.deepEqual(migrateStore(flagged).exercise_logs, first.exercise_logs);
+});
+
+test("similar logs, and settled ones that changed, follow the normal rules", () => {
+  const plain = settledStore();
+  for (const item of SETTLED_LOGS) {
+    plain.exercise_logs[item.activity][`${item.id}-copy`] = { ...settledLog(plain, item) };
+    plain.exercise_logs[`${item.activity}-copy`] = { ...plain.exercise_logs[`${item.activity}-copy`], [item.id]: { ...settledLog(plain, item) } };
+  }
+  const copies = migrateStore(plain);
+  assert.equal(copies.weight_basis_review.length, 12);
+  assert.ok(copies.weight_basis_review.every((item) => /-copy$/.test(item.activity_id) || /-copy$/.test(item.exercise_id)));
+
+  for (const options of [{ date: "2026-08-06" }, { log: { weight_lbs: 50 } }]) {
+    const changed = migrateStore(settledStore(options));
+    assert.equal(changed.weight_basis_review.length, 6, JSON.stringify(options));
+    for (const item of SETTLED_LOGS) {
+      const log = settledLog(changed, item);
+      assert.deepEqual([log.weight_lbs, log.weight_basis, log.confirmed_weight_basis], [options.log?.weight_lbs || item.old, "total", undefined], item.id);
+    }
+  }
+  const swapped = migrateStore(settledStore({ planTitle: "Dumbbell row", log: { title: "Dumbbell row" } }));
+  for (const item of SETTLED_LOGS) {
+    assert.deepEqual([settledLog(swapped, item).weight_lbs, settledLog(swapped, item).confirmed_weight_basis], [item.old / 2, undefined], item.id);
+  }
+  // Without its plan, the only date left for the pull-through is the Aug 6 in
+  // its activity id, so it is not assumed to be the confirmed log.
+  const unplanned = settledStore();
+  unplanned.plans = [];
+  assert.deepEqual(migrateStore(unplanned).weight_basis_review.map((item) => item.exercise_id), ["2026-08-07-db-plank-pull-through"]);
+});
+
+test("a settled log is suggested only in its own unit", () => {
+  const migrated = migrateStore(settledStore());
+  const [curl, row, pull, ql, low, tbar] = SETTLED_LOGS.map((item) => settledLog(migrated, item));
+  // These titles ask for the other unit, so nothing is restated.
+  for (const log of [curl, row, pull, ql, low]) assert.equal(prefillFromLog(log, log.title), null, log.title);
+  assert.equal(prefillFromLog(tbar, tbar.title).weight_lbs, "135");
+  assert.equal(prefillFromLog(curl, "Incline dumbbell curl").weight_lbs, "20");
+  assert.equal(prefillFromLog(low, "Cable row").weight_lbs, "90");
+});
+
+test("coach summary states the settled weights as decided", () => {
+  const text = createCoachSummary(migrateStore(settledStore()), new Date("2026-12-20T12:00:00")).summary_text;
+  for (const item of SETTLED_LOGS) {
+    const sides = item.basis === "per_side" ? " x 2 sides" : "";
+    assert.ok(text.includes(`${item.title}: ${item.shown} x 3 x ${item.reps}${sides} = ${item.old * 30} lb`), `${item.title}\n${text}`);
+  }
+});
+
+test("editing a settled log keeps its weight, basis, and settled state", async (t) => {
+  const previousDataDir = process.env.COACH_LOOP_DATA_DIR;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "coach-loop-settled-"));
+  process.env.COACH_LOOP_DATA_DIR = dataDir;
+  fs.writeFileSync(path.join(dataDir, "store.json"), JSON.stringify(settledStore()));
+  const server = startServer(0);
+  if (!server.listening) await once(server, "listening");
+  t.after(() => {
+    server.close();
+    if (previousDataDir === undefined) delete process.env.COACH_LOOP_DATA_DIR;
+    else process.env.COACH_LOOP_DATA_DIR = previousDataDir;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const save = async (item, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/activities/${item.activity}/exercise-log`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(process.env.COACH_LOOP_API_TOKEN ? { authorization: `Bearer ${process.env.COACH_LOOP_API_TOKEN}` } : {})
+      },
+      body: JSON.stringify({ exercise_id: item.id, reps: 10, ...body })
+    });
+    const result = await response.json();
+    return response.status === 200 ? { log: settledLog(result, item), review: result.weight_basis_review } : result;
+  };
+  for (const item of SETTLED_LOGS) {
+    const bodies = [
+      { title: item.title, weight_lbs: item.weight, weight_basis: item.basis, sets: 4 },
+      // No title, as an MCP client may send it.
+      { weight_lbs: item.weight, weight_basis: item.basis, sets: 4, require_weight_basis: true },
+      // A tab opened before the update still shows and sends the old total.
+      { title: item.title, weight_lbs: item.old, sets: 4 }
+    ];
+    for (const body of bodies) {
+      const { log, review } = await save(item, body);
+      assert.deepEqual(
+        [log.weight_lbs, log.weight_basis, log.confirmed_weight_basis, log.weight_review, log.total_weight_lbs],
+        [item.weight, item.basis, item.basis, undefined, item.old * 40],
+        JSON.stringify(body)
+      );
+      assert.deepEqual(review, []);
+    }
+  }
+  const [curl, , , , low] = SETTLED_LOGS;
+  assert.match((await save(curl, { title: curl.title, weight_lbs: 20, sets: 3, require_weight_basis: true })).error, /weight_basis/);
+  const retyped = (await save(low, { title: low.title, weight_lbs: 95, weight_basis: "total", sets: 3 })).log;
+  assert.deepEqual([retyped.weight_lbs, retyped.weight_basis, retyped.weight_review], [95, "total", undefined]);
+  // A swap is another movement, and a stated per-side weight is taken as stated.
+  const perSide = (await save(low, { title: low.title, weight_lbs: 45, weight_basis: "per_side", sets: 3 })).log;
+  assert.deepEqual([perSide.weight_lbs, perSide.weight_basis, perSide.confirmed_weight_basis], [45, "per_side", undefined]);
+  const swapped = (await save(curl, { title: "Cable curl", weight_lbs: 40, weight_basis: "total", sets: 3 })).log;
+  assert.deepEqual([swapped.weight_lbs, swapped.weight_basis, swapped.confirmed_weight_basis], [40, "total", undefined]);
+});
+
 test("per-side, zero, and blank weights are not converted", () => {
   const logs = migrateStore(storeWith({
     fresh: ["Dead bug", { title: "Dead bug", weight_lbs: 20, weight_basis: "per_side", sets: 2, reps: 10, total_weight_lbs: 800 }],

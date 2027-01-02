@@ -1,6 +1,6 @@
 const { buildRunPlanFromState } = require("./run-plan");
 const learning = require("./coaching");
-const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps, formatLoggedWeight, sidednessTitle, exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis, plannedMovementTitle, WEIGHT_REVIEW_REASONS } = require("./exercise-guidance");
+const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, repsArePerSide, confirmedWeightBasis, formatLoggedReps, formatLoggedWeight, sidednessTitle, exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis, plannedMovementTitle, WEIGHT_REVIEW_REASONS } = require("./exercise-guidance");
 const { migrateExerciseWeights, plannedExerciseTitle } = require("./weight-migration");
 const http = require("node:http");
 const fs = require("node:fs");
@@ -2342,7 +2342,8 @@ function createCoachSummary(store) {
       const duration = formatExerciseDuration(log);
       const subtask = (activity.subtasks || []).find((item) => item.subtask_id === exerciseId);
       const sideTitle = sidednessTitle({ prescriptionTitle: subtask?.title, selectedTitle: log.title });
-      const repsText = isUnilateralExercise(sideTitle) ? formatLoggedReps(log.reps, sideTitle) : log.reps;
+      const confirmedBasis = confirmedWeightBasis(log);
+      const repsText = repsArePerSide(sideTitle, confirmedBasis) ? formatLoggedReps(log.reps, sideTitle, confirmedBasis) : log.reps;
       const weightText = formatLoggedWeight(log, sideTitle);
       const sides = weightText?.endsWith("/side") ? " x 2 sides" : "";
       if (total) lines.push(`  - ${log.title || exerciseId}: ${weightText} x ${log.sets} x ${repsText}${sides} = ${total} lb`);
@@ -3329,7 +3330,9 @@ async function handleApi(req, res, pathname) {
       const plannedTitle = plannedExerciseTitle(current.plans, activityId, exerciseId);
       const title = selectedTitle || plannedMovementTitle(plannedTitle) || exerciseId;
       const sideTitle = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: title });
-      if (body.require_weight_basis && !weightBasis && entry.weight_lbs > 0 && isUnilateralExercise(sideTitle)) {
+      // Editing a log whose basis was confirmed keeps that basis.
+      const confirmedBasis = confirmedWeightBasis(current.exercise_logs?.[activityId]?.[exerciseId], { title, weight_basis: weightBasis });
+      if (body.require_weight_basis && !weightBasis && entry.weight_lbs > 0 && (confirmedBasis === "per_side" || isUnilateralExercise(sideTitle))) {
         throw new Error(`${title} is worked one side at a time. Send weight_basis "per_side" with the weight on each side, or "total" with both sides combined.`);
       }
       // Without a basis this is a page or script from before per-side weights,
@@ -3338,7 +3341,8 @@ async function handleApi(req, res, pathname) {
         ...entry,
         title,
         ...(weightBasis ? { weight_basis: weightBasis } : {}),
-        ...(weightReview ? { weight_review: weightReview } : {})
+        ...(weightReview ? { weight_review: weightReview } : {}),
+        ...(confirmedBasis ? { confirmed_weight_basis: confirmedBasis } : {})
       }, plannedTitle);
       log.total_weight_lbs = exerciseLogVolume(log);
       const activityLogs = {

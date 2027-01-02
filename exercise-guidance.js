@@ -302,13 +302,20 @@ function plannedMovementTitle(plannedTitle) {
   return short && movementTitleKey(short) === movementTitleKey(plannedTitle) ? short : plannedTitle;
 }
 
-function unilateralRepsLabel(title) {
-  return isUnilateralExercise(title) ? `reps / ${unilateralSideUnit(title)}` : "reps";
+// confirmedBasis comes from confirmedWeightBasis below. A confirmed total counts
+// reps per side only when the prescription says so in words.
+function repsArePerSide(title, confirmedBasis) {
+  if (!confirmedBasis) return isUnilateralExercise(title);
+  return confirmedBasis === PER_SIDE || hasExplicitSidedLanguage(title);
 }
 
-function formatLoggedReps(reps, title) {
+function unilateralRepsLabel(title, confirmedBasis) {
+  return repsArePerSide(title, confirmedBasis) ? `reps / ${unilateralSideUnit(title)}` : "reps";
+}
+
+function formatLoggedReps(reps, title, confirmedBasis) {
   if (reps === undefined || reps === null || reps === "") return null;
-  if (!isUnilateralExercise(title)) return `${reps} reps`;
+  if (!repsArePerSide(title, confirmedBasis)) return `${reps} reps`;
   return `${reps} reps/${unilateralSideUnit(title)}`;
 }
 
@@ -319,6 +326,8 @@ function formatLoggedReps(reps, title) {
 // Sided exercises are entered per side and bilateral ones as a total. A log
 // with no weight_basis was saved before this field existed, when every weight
 // was entered as a total.
+// confirmed_weight_basis is on the few logs whose basis the athlete settled
+// (see weight-migration.js). It replaces the basis their title suggests.
 const PER_SIDE = "per_side";
 const TOTAL = "total";
 
@@ -331,8 +340,16 @@ function weightBasisForTitle(title) {
   return isUnilateralExercise(title) ? PER_SIDE : TOTAL;
 }
 
-function weightLabel(title) {
-  return isUnilateralExercise(title) ? "lb / side" : "total lb";
+// The confirmed basis of a saved log, while `next` is still the same movement
+// and does not state another basis. Otherwise the title decides again.
+function confirmedWeightBasis(saved, next = saved) {
+  const confirmed = normalizeWeightBasis(saved?.confirmed_weight_basis);
+  if (!confirmed || movementTitleKey(saved.title) !== movementTitleKey(next?.title)) return undefined;
+  return (normalizeWeightBasis(next.weight_basis) || confirmed) === confirmed ? confirmed : undefined;
+}
+
+function weightLabel(title, confirmedBasis) {
+  return (confirmedBasis || weightBasisForTitle(title)) === PER_SIDE ? "lb / side" : "total lb";
 }
 
 function exerciseLogVolume(log) {
@@ -343,8 +360,8 @@ function exerciseLogVolume(log) {
   return weight * sets * reps * (normalizeWeightBasis(log.weight_basis) === PER_SIDE ? 2 : 1);
 }
 
-function exerciseVolumeFormulaText(title) {
-  if (!isUnilateralExercise(title)) return "Total weight moved: total weight x sets x reps.";
+function exerciseVolumeFormulaText(title, confirmedBasis) {
+  if ((confirmedBasis || weightBasisForTitle(title)) === TOTAL) return "Total weight moved: total weight x sets x reps.";
   return `Total weight moved: weight per side x sets x reps per ${unilateralSideUnit(title)} x 2 sides.`;
 }
 
@@ -393,7 +410,8 @@ function ambiguousTotalReason(log, plannedTitle) {
 // stays flagged until somebody enters a new weight.
 function withExerciseWeightBasis(log, plannedTitle) {
   const title = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: log?.title });
-  const target = weightBasisForTitle(title);
+  const confirmed = normalizeWeightBasis(log?.confirmed_weight_basis);
+  const target = confirmed || weightBasisForTitle(title);
   const basis = normalizeWeightBasis(log?.weight_basis) || TOTAL;
   const weight = Number(log?.weight_lbs || 0);
   const { weight_review, ...rest } = log || {};
@@ -405,21 +423,23 @@ function withExerciseWeightBasis(log, plannedTitle) {
   }
   // An explicit total on a bilateral exercise is exactly what its card asks for.
   const stated = normalizeWeightBasis(log.weight_basis) === TOTAL && target === TOTAL;
-  const reason = weight_review || (stated ? null : ambiguousTotalReason(log, plannedTitle));
+  const reason = confirmed ? null : weight_review || (stated ? null : ambiguousTotalReason(log, plannedTitle));
   if (reason) return { ...rest, weight_basis: TOTAL, weight_review: reason };
   if (target === TOTAL) return { ...rest, weight_basis: TOTAL };
   return { ...rest, weight_lbs: weight / 2, weight_basis: PER_SIDE };
 }
 
 // A saved weight in the unit a card for `title` asks for. Returns null when
-// the log is a total that cannot safely be split. Pass plannedTitle when the
-// log belongs to the card's own prescription.
+// the log is a total that cannot safely be split, or its basis was confirmed
+// and the card uses the other one. Pass plannedTitle when the log belongs to
+// the card's own prescription.
 function weightForTitle(log, title, plannedTitle) {
   const weight = loggedNumber(log?.weight_lbs);
   if (weight === null || weight === 0) return weight;
   const basis = normalizeWeightBasis(log.weight_basis) || TOTAL;
   const target = weightBasisForTitle(title);
   if (basis === target) return weight;
+  if (normalizeWeightBasis(log.confirmed_weight_basis)) return null;
   if (basis === PER_SIDE) return weight * 2;
   if (log.weight_review || ambiguousTotalReason(log, plannedTitle)) return null;
   return weight / 2;
@@ -428,7 +448,11 @@ function weightForTitle(log, title, plannedTitle) {
 // "20 lb/side", "135 lb", or "90 lb total" for a total that was not split.
 function formatLoggedWeight(log, title, formatNumber = String) {
   const weight = weightForTitle(log, title);
-  if (weight === null) return loggedNumber(log?.weight_lbs) === null ? null : `${formatNumber(Number(log.weight_lbs))} lb total`;
+  if (weight === null) {
+    if (loggedNumber(log?.weight_lbs) === null) return null;
+    const unit = normalizeWeightBasis(log.weight_basis) === PER_SIDE ? "lb/side" : "lb total";
+    return `${formatNumber(Number(log.weight_lbs))} ${unit}`;
+  }
   return `${formatNumber(weight)} lb${isUnilateralExercise(title) ? "/side" : ""}`;
 }
 
@@ -615,11 +639,13 @@ if (typeof module !== "undefined" && module.exports) {
     parseRepRange,
     parseRpeTarget,
     isUnilateralExercise,
+    repsArePerSide,
     unilateralSideUnit,
     unilateralRepsLabel,
     formatLoggedReps,
     normalizeWeightBasis,
     weightBasisForTitle,
+    confirmedWeightBasis,
     weightLabel,
     exerciseLogVolume,
     exerciseVolumeFormulaText,
@@ -630,6 +656,7 @@ if (typeof module !== "undefined" && module.exports) {
     formatLoggedWeight,
     logHasStrengthData,
     sidednessTitle,
+    movementNameText,
     plannedMovementTitle,
     prefillFromLog,
     previousStrengthSession,
