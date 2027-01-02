@@ -14,10 +14,10 @@
         "required_or_optional": "required", "completion": {"completed": true, "subtasks": {}},
         "subtasks": [],
         "exercise_logs": {
-          "curl": {"title": "Seated biceps curl", "weight_lbs": 65, "sets": 2, "reps": 10},
+          "curl": {"title": "Seated biceps curl", "weight_lbs": 32.5, "weight_basis": "per_side", "sets": 2, "reps": 10},
           "tib": {"title": "Tibialis raise", "weight_lbs": 0, "sets": 2, "reps": 20},
           "plank": {"title": "Side plank", "duration_seconds": 20, "sets": 2},
-          "hold": {"title": "Suitcase hold (anti-rotation)", "duration_seconds": 30, "weight_lbs": 40, "sets": 2}
+          "hold": {"title": "Suitcase hold (anti-rotation)", "duration_seconds": 30, "weight_lbs": 40, "weight_basis": "per_side", "sets": 2}
         }
       },
       {

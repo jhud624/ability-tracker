@@ -69,7 +69,9 @@ test("Coach Loop MCP lists tools and can read the coach summary", async () => {
     assert.ok(names.includes("remove_coaching_memory"));
     assert.ok(names.includes("save_exercise_log"));
     assert.match(tools.tools.find((tool) => tool.name === "save_exercise_log").description, /per-side/);
-    assert.match(tools.tools.find((tool) => tool.name === "import_weekly_plan").description, /reps per side/);
+    for (const name of ["import_weekly_plan", "update_day_plan"]) {
+      assert.match(tools.tools.find((tool) => tool.name === name).description, /reps per side.*load per side.*LB \/ SIDE/, name);
+    }
     assert.equal(tools.tools.find((tool) => tool.name === "get_coaching_memories").annotations.readOnlyHint, true);
     assert.equal(tools.tools.find((tool) => tool.name === "upsert_coaching_memories").annotations.destructiveHint, false);
     assert.equal(tools.tools.find((tool) => tool.name === "remove_coaching_memory").annotations.destructiveHint, true);
@@ -82,6 +84,46 @@ test("Coach Loop MCP lists tools and can read the coach summary", async () => {
     const stateResult = await client.callTool({ name: "get_state", arguments: {} });
     assert.equal(stateResult.content[0].type, "text");
     assert.doesNotMatch(stateResult.content[0].text, /route_map|heart_rate_series|route_shape/);
+
+    // A sided weight without a basis is refused, because an older client may mean a total.
+    const saveLog = (log) => client.callTool({
+      name: "save_exercise_log",
+      arguments: { activity_id: "mcp-weight", exercise_id: "bug", title: "Dead bug", sets: 2, reps: 10, ...log }
+    });
+    const savedBug = (toolResult) => JSON.parse(toolResult.content[0].text).exercise_logs["mcp-weight"].bug;
+    const unstated = await saveLog({ weight_lbs: 40 });
+    assert.equal(unstated.isError, true);
+    assert.match(unstated.content[0].text, /weight_basis/);
+    assert.equal(savedBug(await saveLog({ weight_lbs: 20, weight_basis: "per_side" })).total_weight_lbs, 800);
+    const fromTotal = savedBug(await saveLog({ weight_lbs: 40, weight_basis: "total" }));
+    assert.deepEqual([fromTotal.weight_lbs, fromTotal.weight_basis, fromTotal.total_weight_lbs], [20, "per_side", 800]);
+
+    // The title is optional, so leaving it out must not lose the planned movement.
+    const planned = await client.callTool({
+      name: "import_weekly_plan",
+      arguments: {
+        plan: {
+          week_start_date: "2026-12-14",
+          goals: ["Keep training"],
+          activities: [{
+            activity_id: "mcp-weight",
+            date: "2026-12-19",
+            title: "Lift",
+            type: "strength",
+            subtasks: [{ subtask_id: "bug", title: "Dead bug — 2 sets of 10 reps per side" }]
+          }]
+        }
+      }
+    });
+    assert.notEqual(planned.isError, true, planned.content[0].text);
+    const untitled = await saveLog({ title: undefined, weight_lbs: 40 });
+    assert.equal(untitled.isError, true);
+    assert.match(untitled.content[0].text, /weight_basis/);
+    const untitledPerSide = savedBug(await saveLog({ title: undefined, weight_lbs: 20, weight_basis: "per_side" }));
+    assert.deepEqual(
+      [untitledPerSide.title, untitledPerSide.weight_lbs, untitledPerSide.weight_basis, untitledPerSide.total_weight_lbs],
+      ["Dead bug", 20, "per_side", 800]
+    );
 
     await client.callTool({ name: "update_run_plan", arguments: { race_date: raceDate } });
     const runPlanResult = await client.callTool({ name: "get_run_plan", arguments: {} });
