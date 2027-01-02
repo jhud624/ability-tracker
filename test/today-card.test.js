@@ -367,7 +367,7 @@ test("a saved dumbbell curl stays selected on a barbell curl prescription", asyn
         completion: { completed: false, subtasks: {} },
         subtasks: [{ subtask_id: "curl", title: "Barbell curl — 3x10" }],
         exercise_logs: {
-          curl: { exercise_id: "curl", title: "Dumbbell curl", weight_lbs: 40, sets: 3, reps: 10, updated_at: "2026-11-16T12:00:00Z" }
+          curl: { exercise_id: "curl", title: "Dumbbell curl", weight_lbs: 40, weight_basis: "per_side", sets: 3, reps: 10, updated_at: "2026-11-16T12:00:00Z" }
         }
       }]
     }

@@ -2255,6 +2255,7 @@ test("createCoachSummary labels sided exercise reps as per side", () => {
       [exercise.subtask_id]: {
         exercise_id: exercise.subtask_id,
         title: "Bird dog",
+        weight_basis: "per_side",
         weight_lbs: 0,
         sets: 2,
         reps: 6,
@@ -2262,11 +2263,11 @@ test("createCoachSummary labels sided exercise reps as per side", () => {
       }
     }
   };
-  store.exercise_logs[activity.activity_id][exercise.subtask_id].weight_lbs = 20;
+  store.exercise_logs[activity.activity_id][exercise.subtask_id].weight_lbs = 10;
   store.exercise_logs[activity.activity_id][exercise.subtask_id].total_weight_lbs = 240;
 
   const summary = createCoachSummary(store);
-  assert.match(summary.summary_text, /20 lb x 2 x 6 reps\/side = 240 lb/);
+  assert.match(summary.summary_text, /10 lb\/side x 2 x 6 reps\/side x 2 sides = 240 lb/);
 });
 
 test("createCoachSummary labels hammer curl and lateral raise reps as per arm", () => {
@@ -2279,7 +2280,8 @@ test("createCoachSummary labels hammer curl and lateral raise reps as per arm", 
       [hammer.subtask_id]: {
         exercise_id: hammer.subtask_id,
         title: "Hammer curl",
-        weight_lbs: 35,
+        weight_basis: "per_side",
+        weight_lbs: 17.5,
         sets: 2,
         reps: 12,
         total_weight_lbs: 840
@@ -2287,7 +2289,8 @@ test("createCoachSummary labels hammer curl and lateral raise reps as per arm", 
       [lateral.subtask_id]: {
         exercise_id: lateral.subtask_id,
         title: "Lateral raise",
-        weight_lbs: 20,
+        weight_basis: "per_side",
+        weight_lbs: 10,
         sets: 2,
         reps: 15,
         total_weight_lbs: 600
@@ -2296,8 +2299,8 @@ test("createCoachSummary labels hammer curl and lateral raise reps as per arm", 
   };
 
   const summary = createCoachSummary(store);
-  assert.match(summary.summary_text, /35 lb x 2 x 12 reps\/arm = 840 lb/);
-  assert.match(summary.summary_text, /20 lb x 2 x 15 reps\/arm = 600 lb/);
+  assert.match(summary.summary_text, /17\.5 lb\/side x 2 x 12 reps\/arm x 2 sides = 840 lb/);
+  assert.match(summary.summary_text, /10 lb\/side x 2 x 15 reps\/arm x 2 sides = 600 lb/);
 });
 
 test("createStreak uses logged dates instead of planned dates", () => {

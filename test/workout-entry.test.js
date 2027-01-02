@@ -67,9 +67,9 @@ function pageState() {
             { subtask_id: "prev-hammer", title: "Seated hammer curl — 2 sets of 10-12 reps at about 30-35 lb" }
           ],
           exercise_logs: {
-            "prev-steps": { exercise_id: "prev-steps", title: "Step-ups", weight_lbs: 70, sets: 2, reps: 10, updated_at: "2026-12-02T12:38:29Z" },
+            "prev-steps": { exercise_id: "prev-steps", title: "Step-ups", weight_lbs: 35, weight_basis: "per_side", sets: 2, reps: 10, updated_at: "2026-12-02T12:38:29Z" },
             "prev-squat": { exercise_id: "prev-squat", title: "Back squat", weight_lbs: 135, sets: 3, reps: 8, updated_at: "2026-12-02T12:00:00Z" },
-            "prev-hammer": { exercise_id: "prev-hammer", title: "Seated hammer curl", weight_lbs: 35, sets: 3, reps: 15, updated_at: "2026-12-02T12:40:00Z" }
+            "prev-hammer": { exercise_id: "prev-hammer", title: "Seated hammer curl", weight_lbs: 17.5, weight_basis: "per_side", sets: 3, reps: 15, updated_at: "2026-12-02T12:40:00Z" }
           }
         },
         {
@@ -80,8 +80,8 @@ function pageState() {
           required_or_optional: "optional",
           completion: { completed: false, subtasks: {} },
           exercise_logs: {
-            deadbug: { exercise_id: "deadbug", title: "Dead bug", weight_lbs: 30, sets: 2, reps: 10, updated_at: "2026-12-20T13:30:09Z" },
-            hammer: { exercise_id: "hammer", title: "Seated hammer curl", weight_lbs: 35, sets: 3, reps: 15, updated_at: "2026-12-20T13:40:00Z" }
+            deadbug: { exercise_id: "deadbug", title: "Dead bug", weight_lbs: 15, weight_basis: "per_side", sets: 2, reps: 10, updated_at: "2026-12-20T13:30:09Z" },
+            hammer: { exercise_id: "hammer", title: "Seated hammer curl", weight_lbs: 17.5, weight_basis: "per_side", sets: 3, reps: 15, updated_at: "2026-12-20T13:40:00Z" }
           },
           subtasks: [
             { subtask_id: "squat", title: "Barbell back squat — 3 sets of 8 reps", log_mode: "strength" },
@@ -101,12 +101,15 @@ function pageState() {
   };
 }
 
-async function loadDashboard(state, calls = []) {
+async function loadDashboard(state, calls = [], drafts = {}) {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
   const dom = new JSDOM(html, { url: "http://127.0.0.1:4173/", pretendToBeVisual: true, runScripts: "outside-only" });
   const { window } = dom;
   installClock(dom.getInternalVMContext());
+  for (const [exerciseId, draft] of Object.entries(drafts)) {
+    window.localStorage.setItem(`coach_loop_exercise_log_draft:today:${exerciseId}`, JSON.stringify(draft));
+  }
   window.fetch = async (input, options = {}) => {
     const url = String(input?.url || input);
     const method = String(options.method || "GET").toUpperCase();
@@ -212,7 +215,7 @@ test("sided exercises label reps per side and keep last-session prefill", async 
     const steps = row(document, "Step-ups");
     assert.equal(steps.querySelector(".field-reps").childNodes[0].textContent, "reps / leg");
     assert.match(steps.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per leg/);
-    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "70");
+    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "35");
     assert.equal(steps.querySelector("input[name='sets']").value, "2");
     assert.equal(steps.querySelector("input[name='reps']").value, "10");
     assert.equal(steps.querySelector("input[name='weight_lbs']").classList.contains("is-prefill"), true);
@@ -225,7 +228,7 @@ test("sided exercises label reps per side and keep last-session prefill", async 
     assert.match(hammer.querySelector("input[name='reps']").getAttribute("aria-label"), /Reps per arm/);
     assert.equal(hammer.querySelector("input[name='reps']").placeholder, "10-12");
     assert.match(hammer.querySelector(".exercise-total").title, /reps per arm/);
-    assert.match(hammer.querySelector(".exercise-last").textContent, /15 reps\/arm/);
+    assert.match(hammer.querySelector(".exercise-last").textContent, /17\.5 lb\/side · 3 × 15\/arm/);
 
     const biceps = row(document, "Seated biceps curl");
     assert.equal(biceps.querySelector(".field-reps").childNodes[0].textContent, "reps / arm");
@@ -479,7 +482,7 @@ test("ghosted last-session suggestions do not auto-complete the exercise", async
   try {
     const { document } = dom.window;
     const steps = row(document, "Step-ups");
-    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "70");
+    assert.equal(steps.querySelector("input[name='weight_lbs']").value, "35");
     assert.equal(steps.querySelector(".suggestion-use").hidden, false);
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(steps.querySelector("input[type='checkbox']").checked, false);
@@ -754,4 +757,114 @@ test("timed Use falls back to the prescription when last time has no duration", 
     if (previousTZ === undefined) delete process.env.TZ;
     else process.env.TZ = previousTZ;
   }
+});
+
+const exerciseLogPosts = (calls) => calls
+  .filter((call) => call.method === "POST" && call.url.includes("/exercise-log"))
+  .map((call) => JSON.parse(call.body));
+
+test("sided cards label, show, and save weight per side, and bilateral cards keep total lb", async (t) => {
+  const calls = [];
+  const state = timedUseState({
+    previousLogs: {
+      bug: { title: "Dead bug", weight_lbs: 20, weight_basis: "per_side", sets: 2, reps: 10 },
+      carry: { title: "Suitcase carry", weight_lbs: 40, weight_basis: "per_side", sets: 3, duration_seconds: 40 },
+      squat: { title: "Barbell back squat", weight_lbs: 135, weight_basis: "total", sets: 3, reps: 8 }
+    }
+  });
+  const today = state.active_plan.activities[1];
+  today.subtasks = [
+    { subtask_id: "bug", title: "Dead bug — 2 sets of 10 reps per side", log_mode: "strength" },
+    { subtask_id: "carry", title: "Suitcase carry — 3 rounds of 40 sec per side", log_mode: "loaded-timed" },
+    { subtask_id: "squat", title: "Barbell back squat — 3 sets of 8 reps" }
+  ];
+  const dom = await loadDashboard(state, calls);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const label = (name) => row(document, name).querySelector(".field-weight").childNodes[0].textContent;
+  const weight = (name) => row(document, name).elements.weight_lbs;
+
+  assert.equal(label("Dead bug"), "lb / side");
+  assert.match(weight("Dead bug").getAttribute("aria-label"), /^Weight per side in pounds/);
+  assert.equal(weight("Dead bug").value, "20");
+  assert.equal(row(document, "Dead bug").querySelector(".exercise-total").textContent, "800 lb");
+  assert.equal(label("Barbell back squat"), "total lb");
+  assert.match(weight("Barbell back squat").getAttribute("aria-label"), /^Total weight used/);
+
+  assert.equal(label("Suitcase carry"), "lb / side");
+  assert.equal(weight("Suitcase carry").value, "40");
+  assert.equal(row(document, "Suitcase carry").querySelector(".duration-field").childNodes[0].textContent, "sec / side");
+  assert.equal(row(document, "Suitcase carry").querySelector(".exercise-total").textContent, "40 sec");
+  row(document, "Suitcase carry").querySelector(".suggestion-use").click();
+  await waitFor(() => exerciseLogPosts(calls).some((post) => post.exercise_id === "carry"));
+  const carry = exerciseLogPosts(calls).find((post) => post.exercise_id === "carry");
+  assert.deepEqual([carry.weight_lbs, carry.weight_basis], ["40", "per_side"]);
+  await waitFor(() => /^Last:/.test(row(document, "Suitcase carry").querySelector(".exercise-last").textContent));
+  assert.equal(row(document, "Suitcase carry").querySelector(".exercise-last").textContent, "Last: 40 lb/side · 3 × 40 sec/side");
+
+  fillField(dom.window, weight("Dead bug"), "22.5");
+  await waitFor(() => exerciseLogPosts(calls).some((post) => post.weight_lbs === "22.5" && post.weight_basis === "per_side"));
+  assert.equal(row(document, "Dead bug").querySelector(".exercise-last").textContent, "Last: 20 lb/side · 2 × 10/side");
+  // 22.5 x 2 x 10 x 2 on the card, and the same number in the week banner.
+  assert.equal(row(document, "Dead bug").querySelector(".exercise-total").textContent, "900 lb");
+  assert.match(document.querySelector(".exercise-log-hint").textContent, /weight and reps per side/);
+});
+
+test("swapping between a bilateral and a sided movement carries the load over", async (t) => {
+  const sided = { title: "Dumbbell row", labels: ["lb / side", "reps / arm"], weight: 45, basis: "per_side" };
+  const bilateral = { title: "Cable row", labels: ["total lb", "reps"], weight: 90, basis: "total" };
+  for (const [from, to] of [[sided, bilateral], [bilateral, sided]]) {
+    const calls = [];
+    const state = timedUseState();
+    const today = state.active_plan.activities[1];
+    today.subtasks = [{ subtask_id: "row", title: "T-bar row (rack landmine) or chest-supported dumbbell row — 2 sets of 10 reps" }];
+    today.exercise_logs = { row: { exercise_id: "row", title: from.title, weight_lbs: from.weight, weight_basis: from.basis, sets: 2, reps: 10 } };
+    const dom = await loadDashboard(state, calls);
+    t.after(() => dom.window.close());
+    const card = () => dom.window.document.querySelector("#today-list [data-exercise-id='row']");
+    const labels = () => [".field-weight", ".field-reps"].map((name) => card().querySelector(name).childNodes[0].textContent);
+    assert.deepEqual(labels(), from.labels);
+
+    const swap = card().elements.title;
+    swap.append(new dom.window.Option(to.title, to.title));
+    swap.value = to.title;
+    swap.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    await waitFor(() => exerciseLogPosts(calls).length && card().elements.title !== swap);
+    assert.deepEqual(labels(), to.labels);
+    assert.equal(card().elements.weight_lbs.value, String(to.weight));
+    assert.equal(card().querySelector(".exercise-total").textContent, "1,800 lb");
+    const post = exerciseLogPosts(calls).at(-1);
+    assert.deepEqual([post.title, post.weight_lbs, post.weight_basis], [to.title, String(to.weight), to.basis]);
+  }
+});
+
+test("drafts from before per-side weights convert once, and unclear ones wait for a weight", async (t) => {
+  const calls = [];
+  const state = timedUseState();
+  state.active_plan.activities[1].subtasks = [
+    { subtask_id: "bug", title: "Dead bug — 2 sets of 10 reps per side", log_mode: "strength" },
+    { subtask_id: "carry", title: "Suitcase carry — 3 rounds of 40 sec per side", log_mode: "loaded-timed" }
+  ];
+  const dom = await loadDashboard(state, calls, {
+    bug: { exercise_id: "bug", title: "Dead bug", weight_lbs: "40", sets: "2", reps: "", duration_seconds: "" },
+    carry: { exercise_id: "carry", title: "Suitcase carry", weight_lbs: "40", sets: "3", reps: "", duration_seconds: "" }
+  });
+  t.after(() => dom.window.close());
+  const { document, localStorage } = dom.window;
+  const draft = (id) => JSON.parse(localStorage.getItem(`coach_loop_exercise_log_draft:today:${id}`));
+  // Today and Week both render this exercise, so the draft was read twice.
+  assert.equal(row(document, "Dead bug").elements.weight_lbs.value, "20");
+  assert.deepEqual([draft("bug").weight_lbs, draft("bug").weight_basis], ["20", "per_side"]);
+
+  const carry = row(document, "Suitcase carry");
+  assert.equal(carry.elements.weight_lbs.value, "");
+  assert.equal(carry.elements.weight_lbs.placeholder, "40 total");
+  fillField(dom.window, carry.elements.duration_value, "40");
+  await waitFor(() => exerciseLogPosts(calls).some((post) => post.exercise_id === "carry"));
+  const untouched = exerciseLogPosts(calls).find((post) => post.exercise_id === "carry");
+  assert.deepEqual([untouched.weight_lbs, untouched.weight_basis], ["40", "total"]);
+
+  fillField(dom.window, row(document, "Suitcase carry").elements.weight_lbs, "40");
+  await waitFor(() => exerciseLogPosts(calls).at(-1).weight_basis === "per_side");
+  assert.equal(exerciseLogPosts(calls).at(-1).weight_lbs, "40");
 });

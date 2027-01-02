@@ -6,7 +6,7 @@ export const weeklySubtaskSchema = z.union([
   z.string().min(1),
   z.object({
     subtask_id: z.string().optional(),
-    title: z.string().min(1).describe("Movement prescription. For unilateral or sided work, write reps per side, per leg, or per arm, such as 'Step-ups — 2 sets of 8 reps per leg'."),
+    title: z.string().min(1).describe("Movement prescription. For unilateral or sided work, write reps per side, per leg, or per arm, such as 'Step-ups — 2 sets of 8 reps per leg', and give any load per side to match the lb / side field."),
     kind: z.string().optional(),
     notes: z.string().optional(),
     log_mode: z.enum(["strength", "timed", "loaded-timed", "check"]).optional(),
@@ -640,19 +640,22 @@ export function createCoachLoopMcpServer({ apiUrl, apiToken } = {}) {
     "save_exercise_log",
     {
       title: "Save exercise log",
-      description: "Save weight, sets, and reps for one exercise within a planned activity. weight_lbs is total load per rep, not per side. For unilateral or sided movements, reps is the per-side count. The app calculates total weight moved as weight_lbs x sets x reps, using that logged rep count.",
+      description: "Save weight, sets, and reps for one exercise within a planned activity. For unilateral or sided movements (dumbbell curls, step-ups, dead bugs, suitcase carries), weight_lbs and reps are both per-side counts: two 20 lb dumbbells is 20 with weight_basis per_side. For bilateral movements weight_lbs is the total load per rep. The app calculates total weight moved as weight_lbs x sets x reps, times 2 for per-side weights. Stored logs carry the same weight_basis field; one marked total with weight_review is an old total that was not split.",
       inputSchema: {
         activity_id: z.string(),
         exercise_id: z.string().describe("Use the subtask_id for a subtask exercise, or activity for an activity-level exercise."),
         title: z.string().optional(),
-        weight_lbs: z.number().min(0).max(2000).optional().describe("Total weight used per rep, including both sides or both dumbbells."),
+        weight_lbs: z.number().min(0).max(2000).optional().describe("Pounds. Sided exercises: the weight on each side, such as one dumbbell of a pair. Bilateral exercises: total weight per rep."),
+        weight_basis: z.enum(["per_side", "total"]).optional().describe("What weight_lbs means. Required when a sided exercise has a weight. A total is halved before it is stored when it can safely be split."),
         sets: z.number().min(0).max(200).optional(),
         reps: z.number().min(0).max(1000).optional().describe("Reps per set. For sided exercises, enter reps per side, per leg, or per arm.")
       }
     },
     async ({ activity_id, ...log }) => asText(await request(`/api/activities/${encodeURIComponent(activity_id)}/exercise-log`, {
       method: "POST",
-      body: JSON.stringify(log)
+      // A client may still hold the older description, where weight was a total.
+      // Ask for the basis instead of guessing.
+      body: JSON.stringify({ ...log, require_weight_basis: true })
     }))
   );
 

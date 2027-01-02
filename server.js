@@ -1,6 +1,7 @@
 const { buildRunPlanFromState } = require("./run-plan");
 const learning = require("./coaching");
-const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps, sidednessTitle } = require("./exercise-guidance");
+const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps, formatLoggedWeight, sidednessTitle, exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis } = require("./exercise-guidance");
+const { migrateExerciseWeights, plannedExerciseTitle } = require("./weight-migration");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -738,7 +739,7 @@ function migrateStore(store) {
     },
     completions: store.completions || {},
     feedback: store.feedback || {},
-    exercise_logs: store.exercise_logs || {},
+    ...migrateExerciseWeights(store),
     actual_links: store.actual_links || {},
     audit_events: Array.isArray(store.audit_events) ? store.audit_events.slice(-100) : [],
     revision: Number(store.revision || 1)
@@ -1063,13 +1064,6 @@ function activityWithState(activity, store) {
     preference_issues: learning.preferenceIssues(activity, store),
     timing: learning.timingObservation(activity, store, matchedActuals)
   };
-}
-
-function exerciseVolume(log) {
-  const weight = Number(log?.weight_lbs || 0);
-  const sets = Number(log?.sets || 0);
-  const reps = Number(log?.reps || 0);
-  return weight && sets && reps ? weight * sets * reps : 0;
 }
 
 function formatExerciseDuration(log) {
@@ -2339,17 +2333,19 @@ function createCoachSummary(store) {
     if (activity.feedback?.soreness !== undefined) feedbackPieces.push(`soreness ${activity.feedback.soreness}`);
     if (activity.feedback?.back_pain !== undefined) feedbackPieces.push(`back pain ${activity.feedback.back_pain}`);
     const feedback = feedbackPieces.length ? ` | ${feedbackPieces.join(", ")}` : "";
-    const activityVolume = Object.values(activity.exercise_logs || {}).reduce((sum, log) => sum + exerciseVolume(log), 0);
+    const activityVolume = Object.values(activity.exercise_logs || {}).reduce((sum, log) => sum + exerciseLogVolume(log), 0);
     const volume = activityVolume ? ` | total weight moved ${activityVolume} lb` : "";
     const planningLabel = activity.excused_by_planning_period ? " | excused by planned full deload" : "";
     lines.push(`- ${activity.date}: ${activity.title} (${activity.type}, ${activity.required_or_optional}) - ${status}${loggedText}${feedback}${volume}${planningLabel}`);
     Object.entries(activity.exercise_logs || {}).forEach(([exerciseId, log]) => {
-      const total = exerciseVolume(log);
+      const total = exerciseLogVolume(log);
       const duration = formatExerciseDuration(log);
       const subtask = (activity.subtasks || []).find((item) => item.subtask_id === exerciseId);
       const sideTitle = sidednessTitle({ prescriptionTitle: subtask?.title, selectedTitle: log.title });
       const repsText = isUnilateralExercise(sideTitle) ? formatLoggedReps(log.reps, sideTitle) : log.reps;
-      if (total) lines.push(`  - ${log.title || exerciseId}: ${log.weight_lbs} lb x ${log.sets} x ${repsText} = ${total} lb`);
+      const weightText = formatLoggedWeight(log, sideTitle);
+      const sides = weightText?.endsWith("/side") ? " x 2 sides" : "";
+      if (total) lines.push(`  - ${log.title || exerciseId}: ${weightText} x ${log.sets} x ${repsText}${sides} = ${total} lb`);
       else if (duration) lines.push(`  - ${log.title || exerciseId}: ${duration}`);
     });
     activity.actuals.forEach((actual) => {
@@ -3315,7 +3311,9 @@ async function handleApi(req, res, pathname) {
     const activityId = decodeURIComponent(exerciseLogMatch[1]);
     const body = await readJsonBody(req);
     const exerciseId = String(body.exercise_id || body.subtask_id || "activity");
-    const log = {
+    const weightBasis = normalizeWeightBasis(body.weight_basis);
+    if (body.weight_basis !== undefined && !weightBasis) throw new Error("weight_basis must be per_side or total");
+    const entry = {
       exercise_id: exerciseId,
       title: String(body.title || exerciseId),
       weight_lbs: cleanOptionalNumber(body.weight_lbs ?? body.weight, 0, 2000, "weight_lbs"),
@@ -3324,8 +3322,16 @@ async function handleApi(req, res, pathname) {
       duration_seconds: cleanOptionalNumber(body.duration_seconds ?? body.seconds, 0, 86400, "duration_seconds"),
       updated_at: nowIso()
     };
-    log.total_weight_lbs = exerciseVolume(log);
     const nextStore = await updateStore((current) => {
+      const plannedTitle = plannedExerciseTitle(current.plans, activityId, exerciseId);
+      const sideTitle = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: entry.title });
+      if (body.require_weight_basis && !weightBasis && entry.weight_lbs > 0 && isUnilateralExercise(sideTitle)) {
+        throw new Error(`${entry.title} is worked one side at a time. Send weight_basis "per_side" with the weight on each side, or "total" with both sides combined.`);
+      }
+      // Without a basis this is a page or script from before per-side weights,
+      // so the number is a total and goes through the migration rules.
+      const log = withExerciseWeightBasis({ ...entry, ...(weightBasis ? { weight_basis: weightBasis } : {}) }, plannedTitle);
+      log.total_weight_lbs = exerciseLogVolume(log);
       const activityLogs = {
         ...(current.exercise_logs?.[activityId] || {}),
         [exerciseId]: log
@@ -3470,6 +3476,7 @@ module.exports = {
   createDefaultState,
   createStreak,
   handleRequest,
+  migrateStore,
   startServer,
   validatePlan
 };

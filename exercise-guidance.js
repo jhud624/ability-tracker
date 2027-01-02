@@ -305,9 +305,120 @@ function formatLoggedReps(reps, title) {
   return `${reps} reps/${unilateralSideUnit(title)}`;
 }
 
+// ---- Weight basis -------------------------------------------------------
+// weight_basis says what weight_lbs means on a log:
+//   "per_side"  the weight on each side (one dumbbell of a pair)
+//   "total"     everything moved in one rep
+// Sided exercises are entered per side and bilateral ones as a total. A log
+// with no weight_basis was saved before this field existed, when every weight
+// was entered as a total.
+const PER_SIDE = "per_side";
+const TOTAL = "total";
+
+function normalizeWeightBasis(value) {
+  const basis = String(value || "").trim().toLowerCase();
+  return basis === PER_SIDE || basis === TOTAL ? basis : undefined;
+}
+
+function weightBasisForTitle(title) {
+  return isUnilateralExercise(title) ? PER_SIDE : TOTAL;
+}
+
+function weightLabel(title) {
+  return isUnilateralExercise(title) ? "lb / side" : "total lb";
+}
+
+function exerciseLogVolume(log) {
+  const weight = Number(log?.weight_lbs || 0);
+  const sets = Number(log?.sets || 0);
+  const reps = Number(log?.reps || 0);
+  if (!weight || !sets || !reps) return 0;
+  return weight * sets * reps * (normalizeWeightBasis(log.weight_basis) === PER_SIDE ? 2 : 1);
+}
+
 function exerciseVolumeFormulaText(title) {
   if (!isUnilateralExercise(title)) return "Total weight moved: total weight x sets x reps.";
-  return `Total weight moved: total weight x sets x reps per ${unilateralSideUnit(title)}.`;
+  return `Total weight moved: weight per side x sets x reps per ${unilateralSideUnit(title)} x 2 sides.`;
+}
+
+// The movement name without its prescription, keeping leads such as "ARM 1 —".
+function movementNameText(title) {
+  return String(title || "").split(/(?:\s+[—–-]|:)\s+(?=\d|sets?\b)/i)[0].trim();
+}
+
+function offersMixedAlternatives(title) {
+  if (hasExplicitSidedLanguage(title)) return false;
+  return movementNameText(title).split(/\s+[—–-]\s+/).some((segment) => {
+    const options = segment.split(/[\s(]+or\s+|\s*\/\s*/i).map((part) => part.trim()).filter(Boolean);
+    const sided = options.filter((option) => isNamedUnilateralMovement(option)).length;
+    return sided > 0 && sided < options.length;
+  });
+}
+
+// One implement is worked on one side at a time, so an old "total" was
+// probably already the weight for that side.
+const SINGLE_IMPLEMENT = /\b(?:suitcase|(?:single|one)[-\s]?arm|pallof|side\s+planks?|copenhagen|pull[-\s]?throughs?|ql\s+extensions?)\b/i;
+// One implement is shared by both sides, so half of it is not a real load.
+const SHARED_IMPLEMENT = /\b(?:barbell|ez[-\s]?bar|trap[-\s]?bar|smith|landmine|cable|pulley|machine|goblet|vests?|bands?|banded)\b/i;
+
+// Why an old total cannot safely be halved, or null when it can.
+function ambiguousTotalReason(log, plannedTitle) {
+  const loggedTitle = String(log?.title || "").trim();
+  const title = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: loggedTitle });
+  const sided = isUnilateralExercise(title);
+  if (plannedTitle && isUnilateralExercise(plannedTitle) !== sided) return "sidedness_differs_from_plan";
+  if (offersMixedAlternatives(loggedTitle || title)) return "mixed_alternatives";
+  if (!sided) return null;
+  const name = movementNameText(loggedTitle || title);
+  if (SINGLE_IMPLEMENT.test(name)) return "single_implement";
+  if (SHARED_IMPLEMENT.test(name)) return "shared_implement";
+  // Dumbbells come in half-pound steps at best, so 77 -> 38.5 is believable
+  // and 32.5 -> 16.25 is not.
+  if (!Number.isInteger(Number(log?.weight_lbs))) return "fractional_half";
+  return null;
+}
+
+// Gives a log the basis its exercise uses. Running it again changes nothing:
+// a per-side weight on a sided exercise is never touched, and a flagged total
+// stays flagged until somebody enters a new weight.
+function withExerciseWeightBasis(log, plannedTitle) {
+  const title = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: log?.title });
+  const target = weightBasisForTitle(title);
+  const basis = normalizeWeightBasis(log?.weight_basis) || TOTAL;
+  const weight = Number(log?.weight_lbs || 0);
+  const { weight_review, ...rest } = log || {};
+  if (!(weight > 0)) return { ...rest, weight_basis: target };
+  if (basis === PER_SIDE) {
+    return target === PER_SIDE
+      ? { ...rest, weight_basis: PER_SIDE }
+      : { ...rest, weight_lbs: weight * 2, weight_basis: TOTAL };
+  }
+  // An explicit total on a bilateral exercise is exactly what its card asks for.
+  const stated = normalizeWeightBasis(log.weight_basis) === TOTAL && target === TOTAL;
+  const reason = weight_review || (stated ? null : ambiguousTotalReason(log, plannedTitle));
+  if (reason) return { ...rest, weight_basis: TOTAL, weight_review: reason };
+  if (target === TOTAL) return { ...rest, weight_basis: TOTAL };
+  return { ...rest, weight_lbs: weight / 2, weight_basis: PER_SIDE };
+}
+
+// A saved weight in the unit a card for `title` asks for. Returns null when
+// the log is a total that cannot safely be split.
+function weightForTitle(log, title) {
+  const weight = loggedNumber(log?.weight_lbs);
+  if (weight === null || weight === 0) return weight;
+  const basis = normalizeWeightBasis(log.weight_basis) || TOTAL;
+  const target = weightBasisForTitle(title);
+  if (basis === target) return weight;
+  if (basis === PER_SIDE) return weight * 2;
+  if (log.weight_review || ambiguousTotalReason(log)) return null;
+  return weight / 2;
+}
+
+// "20 lb/side", "135 lb", or "90 lb total" for a total that was not split.
+function formatLoggedWeight(log, title, formatNumber = String) {
+  const weight = weightForTitle(log, title);
+  if (weight === null) return loggedNumber(log?.weight_lbs) === null ? null : `${formatNumber(Number(log.weight_lbs))} lb total`;
+  return `${formatNumber(weight)} lb${isUnilateralExercise(title) ? "/side" : ""}`;
 }
 
 function parseRpeTarget(title) {
@@ -342,7 +453,11 @@ function strengthWeightOptional(title, previousLog) {
 function prefillFromLog(log, title) {
   if (!log || typeof log !== "object") return null;
   const prefill = {};
-  const weight = loggedNumber(log.weight_lbs);
+  const shownTitle = title || log.title;
+  const weight = weightForTitle(log, shownTitle);
+  // A total that cannot be split has no honest number for this card, and a
+  // suggestion without its weight would log an incomplete set.
+  if (weight === null && loggedNumber(log.weight_lbs) !== null) return null;
   if (weight !== null && weight >= 0) prefill.weight_lbs = String(weight);
   for (const field of ["sets", "reps"]) {
     const number = loggedNumber(log[field]);
@@ -354,14 +469,16 @@ function prefillFromLog(log, title) {
   // accept a complete set of fields instead of leaving total lb empty.
   if (prefill.weight_lbs === undefined
       && (prefill.sets || prefill.reps)
-      && strengthWeightOptional(title || log.title, log)) {
+      && strengthWeightOptional(shownTitle, log)) {
     prefill.weight_lbs = "0";
   }
   return Object.keys(prefill).length ? prefill : null;
 }
 
 function logHasStrengthData(log) {
-  return Boolean(prefillFromLog(log));
+  const weight = loggedNumber(log?.weight_lbs);
+  return (weight !== null && weight >= 0)
+    || ["sets", "reps", "duration_seconds"].some((field) => loggedNumber(log?.[field]) > 0);
 }
 
 function previousStrengthSession({ history, activity, title, glossary } = {}) {
@@ -490,7 +607,16 @@ if (typeof module !== "undefined" && module.exports) {
     unilateralSideUnit,
     unilateralRepsLabel,
     formatLoggedReps,
+    normalizeWeightBasis,
+    weightBasisForTitle,
+    weightLabel,
+    exerciseLogVolume,
     exerciseVolumeFormulaText,
+    ambiguousTotalReason,
+    withExerciseWeightBasis,
+    weightForTitle,
+    formatLoggedWeight,
+    logHasStrengthData,
     sidednessTitle,
     prefillFromLog,
     previousStrengthSession,

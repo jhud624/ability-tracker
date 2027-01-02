@@ -83,6 +83,19 @@ test("Coach Loop MCP lists tools and can read the coach summary", async () => {
     assert.equal(stateResult.content[0].type, "text");
     assert.doesNotMatch(stateResult.content[0].text, /route_map|heart_rate_series|route_shape/);
 
+    // A sided weight without a basis is refused, because an older client may mean a total.
+    const saveLog = (log) => client.callTool({
+      name: "save_exercise_log",
+      arguments: { activity_id: "mcp-weight", exercise_id: "bug", title: "Dead bug", sets: 2, reps: 10, ...log }
+    });
+    const savedBug = (toolResult) => JSON.parse(toolResult.content[0].text).exercise_logs["mcp-weight"].bug;
+    const unstated = await saveLog({ weight_lbs: 40 });
+    assert.equal(unstated.isError, true);
+    assert.match(unstated.content[0].text, /weight_basis/);
+    assert.equal(savedBug(await saveLog({ weight_lbs: 20, weight_basis: "per_side" })).total_weight_lbs, 800);
+    const fromTotal = savedBug(await saveLog({ weight_lbs: 40, weight_basis: "total" }));
+    assert.deepEqual([fromTotal.weight_lbs, fromTotal.weight_basis, fromTotal.total_weight_lbs], [20, "per_side", 800]);
+
     await client.callTool({ name: "update_run_plan", arguments: { race_date: raceDate } });
     const runPlanResult = await client.callTool({ name: "get_run_plan", arguments: {} });
     assert.equal(runPlanResult.content[0].type, "text");
