@@ -1,6 +1,6 @@
 const { buildRunPlanFromState } = require("./run-plan");
 const learning = require("./coaching");
-const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps, formatLoggedWeight, sidednessTitle, exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis } = require("./exercise-guidance");
+const { resolveExerciseLogMode, normalizeProgression, isUnilateralExercise, formatLoggedReps, formatLoggedWeight, sidednessTitle, exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis, plannedMovementTitle, WEIGHT_REVIEW_REASONS } = require("./exercise-guidance");
 const { migrateExerciseWeights, plannedExerciseTitle } = require("./weight-migration");
 const http = require("node:http");
 const fs = require("node:fs");
@@ -3313,9 +3313,12 @@ async function handleApi(req, res, pathname) {
     const exerciseId = String(body.exercise_id || body.subtask_id || "activity");
     const weightBasis = normalizeWeightBasis(body.weight_basis);
     if (body.weight_basis !== undefined && !weightBasis) throw new Error("weight_basis must be per_side or total");
+    // Only a title the caller sent can mean a swapped movement.
+    const selectedTitle = String(body.title || "").trim();
+    // A card sends the reason back with a flagged total nobody has retyped.
+    const weightReview = weightBasis === "total" && WEIGHT_REVIEW_REASONS.includes(body.weight_review) ? body.weight_review : undefined;
     const entry = {
       exercise_id: exerciseId,
-      title: String(body.title || exerciseId),
       weight_lbs: cleanOptionalNumber(body.weight_lbs ?? body.weight, 0, 2000, "weight_lbs"),
       sets: cleanOptionalNumber(body.sets, 0, 200, "sets"),
       reps: cleanOptionalNumber(body.reps, 0, 1000, "reps"),
@@ -3324,13 +3327,19 @@ async function handleApi(req, res, pathname) {
     };
     const nextStore = await updateStore((current) => {
       const plannedTitle = plannedExerciseTitle(current.plans, activityId, exerciseId);
-      const sideTitle = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: entry.title });
+      const title = selectedTitle || plannedMovementTitle(plannedTitle) || exerciseId;
+      const sideTitle = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: title });
       if (body.require_weight_basis && !weightBasis && entry.weight_lbs > 0 && isUnilateralExercise(sideTitle)) {
-        throw new Error(`${entry.title} is worked one side at a time. Send weight_basis "per_side" with the weight on each side, or "total" with both sides combined.`);
+        throw new Error(`${title} is worked one side at a time. Send weight_basis "per_side" with the weight on each side, or "total" with both sides combined.`);
       }
       // Without a basis this is a page or script from before per-side weights,
       // so the number is a total and goes through the migration rules.
-      const log = withExerciseWeightBasis({ ...entry, ...(weightBasis ? { weight_basis: weightBasis } : {}) }, plannedTitle);
+      const log = withExerciseWeightBasis({
+        ...entry,
+        title,
+        ...(weightBasis ? { weight_basis: weightBasis } : {}),
+        ...(weightReview ? { weight_review: weightReview } : {})
+      }, plannedTitle);
       log.total_weight_lbs = exerciseLogVolume(log);
       const activityLogs = {
         ...(current.exercise_logs?.[activityId] || {}),

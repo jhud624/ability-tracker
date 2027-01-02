@@ -868,3 +868,63 @@ test("drafts from before per-side weights convert once, and unclear ones wait fo
   await waitFor(() => exerciseLogPosts(calls).at(-1).weight_basis === "per_side");
   assert.equal(exerciseLogPosts(calls).at(-1).weight_lbs, "40");
 });
+
+test("a flagged total stays unsplit through a failed save, a reload, and a swap until a weight is typed", async (t) => {
+  const plannedCurl = { subtask_id: "curl", title: "Barbell curl — 3x10" };
+  const flaggedCurl = { title: "Dumbbell curl", weight_review: "sidedness_differs_from_plan" };
+  const plannedCarry = { subtask_id: "curl", title: "Suitcase carry — 3x10", log_mode: "strength" };
+  const flaggedCarry = { title: "Suitcase carry", weight_review: "single_implement" };
+  for (const [planned, flagged, swapTo] of [[plannedCurl, flaggedCurl, "Seated hammer curl"], [plannedCarry, flaggedCarry, "Dumbbell curl"]]) {
+    const flaggedState = () => {
+      const state = timedUseState();
+      const today = state.active_plan.activities[1];
+      today.subtasks = [planned];
+      today.exercise_logs = { curl: { exercise_id: "curl", weight_lbs: 70, weight_basis: "total", sets: 3, reps: 10, ...flagged } };
+      return state;
+    };
+    const card = (dom) => dom.window.document.querySelector("#today-list [data-exercise-id='curl']");
+    const draft = (dom) => JSON.parse(dom.window.localStorage.getItem("coach_loop_exercise_log_draft:today:curl"));
+    const assertUnsplit = (dom) => {
+      assert.equal(card(dom).querySelector(".field-weight").childNodes[0].textContent, "lb / side");
+      assert.deepEqual([card(dom).elements.weight_lbs.value, card(dom).elements.weight_lbs.placeholder], ["", "70 total"]);
+    };
+
+    const offline = await loadDashboard(flaggedState());
+    t.after(() => offline.window.close());
+    const online = offline.window.fetch;
+    offline.window.fetch = async (input, options) => {
+      if (String(input).includes("/exercise-log")) throw new Error("offline");
+      return online(input, options);
+    };
+    assertUnsplit(offline);
+    fillField(offline.window, card(offline).elements.sets, "4");
+    await waitFor(() => card(offline).querySelector("[role=status]").textContent === "Not saved");
+    assert.deepEqual([draft(offline).weight_lbs, draft(offline).weight_basis, draft(offline).sets], ["70", "total", "4"]);
+
+    // Reload with the same browser storage, back online.
+    const calls = [];
+    const reloaded = await loadDashboard(flaggedState(), calls, { curl: draft(offline) });
+    t.after(() => reloaded.window.close());
+    assertUnsplit(reloaded);
+    assert.equal(card(reloaded).elements.sets.value, "4");
+    card(reloaded).elements.sets.dispatchEvent(new reloaded.window.Event("blur"));
+    await waitFor(() => exerciseLogPosts(calls).length);
+    const last = () => exerciseLogPosts(calls).at(-1);
+    assert.deepEqual([last().weight_lbs, last().weight_basis, last().weight_review, last().sets], ["70", "total", flagged.weight_review, "4"]);
+
+    // Swapping through a bilateral movement is not a typed weight either.
+    for (const title of ["Barbell back squat", swapTo]) {
+      const swap = card(reloaded).elements.title;
+      swap.append(new reloaded.window.Option(title, title));
+      swap.value = title;
+      swap.dispatchEvent(new reloaded.window.Event("change", { bubbles: true }));
+      await waitFor(() => last().title === title && card(reloaded).elements.title !== swap);
+      assert.deepEqual([last().weight_lbs, last().weight_basis, last().weight_review], ["70", "total", flagged.weight_review]);
+    }
+    assertUnsplit(reloaded);
+
+    fillField(reloaded.window, card(reloaded).elements.weight_lbs, "35");
+    await waitFor(() => last().weight_basis === "per_side");
+    assert.deepEqual([last().weight_lbs, last().weight_review], ["35", undefined]);
+  }
+});

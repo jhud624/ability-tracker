@@ -788,6 +788,8 @@ function exerciseLogSignature(payload) {
     weight_lbs: String(payload.weight_lbs ?? ""),
     // 90 total and 90 per side are different entries; blank and 0 are not.
     weight_basis: Number(payload.weight_lbs) > 0 ? normalizeWeightBasis(payload.weight_basis) || "total" : "",
+    // Typing a flagged number again confirms it, so that is a change to save.
+    weight_review: Number(payload.weight_lbs) > 0 ? String(payload.weight_review ?? "") : "",
     sets: String(payload.sets ?? ""),
     reps: String(payload.reps ?? ""),
     duration_seconds: String(payload.duration_seconds ?? "")
@@ -1014,11 +1016,14 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   const lastDuration = timedMode ? durationFieldsFromSeconds(prefill?.duration_seconds) : null;
   const suggestedDuration = lastDuration || prescribedDuration;
   const suggestedRounds = prefill?.sets || prescribedRounds || (suggestedDuration ? "1" : "");
-  // A saved total that could not be split stays visible as a placeholder. It is
-  // saved back untouched until somebody types a weight for this field.
+  // A saved total that could not be split stays visible as a placeholder. A
+  // flagged total is saved back untouched, with its reason, until somebody
+  // types a weight. That holds through drafts, reloads, and swaps.
   const cardBasis = weightBasisForTitle(sideTitle);
-  const savedWeight = Number(log.weight_lbs) > 0 ? weightForTitle(log, sideTitle) : log.weight_lbs;
-  const unsplitTotal = Number(log.weight_lbs) > 0 && savedWeight === null ? String(log.weight_lbs) : "";
+  const hasWeight = Number(log.weight_lbs) > 0;
+  const savedWeight = hasWeight ? weightForTitle(log, sideTitle, exercise.title) : log.weight_lbs;
+  const unsplitTotal = hasWeight && savedWeight === null ? String(log.weight_lbs) : "";
+  const weightReview = hasWeight && (log.weight_review || (unsplitTotal && ambiguousTotalReason(log, exercise.title)));
   let weightRetyped = false;
   const weightValue = unsplitTotal
     ? { value: "", suggested: false }
@@ -1144,9 +1149,9 @@ function createExerciseLogControls(activity, exercise, log = {}, guidance = {}) 
   // can already be a movement that is weighed the other way.
   function weightPayload(title) {
     const entered = weight.input.value;
-    if (fieldIsFilled(entered) || weight.input.dataset.userEdited === "true") weightRetyped = true;
-    if (unsplitTotal && !weightRetyped) {
-      return { weight_lbs: unsplitTotal, weight_basis: "total" };
+    if (entered !== String(weightValue.value) || weight.input.dataset.userEdited === "true") weightRetyped = true;
+    if (weightReview && !weightRetyped) {
+      return { weight_lbs: String(log.weight_lbs), weight_basis: "total", weight_review: weightReview };
     }
     const basis = weightBasisForTitle(sidednessTitle({ prescriptionTitle, selectedTitle: title }));
     const number = Number(entered);
@@ -1818,7 +1823,8 @@ function appendExerciseLogControls(row, activity, exercise) {
   const savedLog = activity.exercise_logs?.[exercise.exercise_id] || {};
   const log = {
     ...savedLog,
-    // The draft's weight decides whether it is still an unsplit total.
+    // A draft carries its own weight_review while its weight is still a flagged
+    // total. Without one, somebody has typed a weight.
     ...(draft ? { weight_review: undefined } : {}),
     ...exerciseDraftFields(draft)
   };

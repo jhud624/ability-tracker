@@ -246,6 +246,41 @@ test("saves, backup restores, and plan imports never halve a weight twice", asyn
   const invalid = await save({ exercise_id: "curl", title: "Seated hammer curl", weight_lbs: 70, weight_basis: "each" });
   assert.equal(invalid.status, 400);
 
+  // The title is optional. Without one the log belongs to the planned movement.
+  const untitled = { exercise_id: "bug", sets: 2, reps: 10 };
+  const unstated = await save({ ...untitled, weight_lbs: 40, require_weight_basis: true });
+  assert.equal(unstated.status, 400);
+  assert.match(unstated.body.error, /^Dead bug is worked one side at a time.*weight_basis/);
+  for (const body of [
+    { weight_lbs: 20, weight_basis: "per_side", require_weight_basis: true },
+    { weight_lbs: 40, weight_basis: "total", require_weight_basis: true },
+    { weight_lbs: 40 },
+    { weight_lbs: 40, title: "  " }
+  ]) {
+    const log = await save({ ...untitled, ...body });
+    assert.deepEqual(
+      [log.title, log.weight_lbs, log.weight_basis, log.weight_review, log.total_weight_lbs],
+      ["Dead bug", 20, "per_side", undefined, 800],
+      JSON.stringify(body)
+    );
+  }
+  const untitledSquat = await save({ exercise_id: "squat", weight_lbs: 135, sets: 3, reps: 8, require_weight_basis: true });
+  assert.deepEqual([untitledSquat.title, untitledSquat.weight_lbs, untitledSquat.weight_basis, untitledSquat.weight_review], ["Barbell back squat", 135, "total", undefined]);
+  const untitledCarry = await save({ exercise_id: "carry", weight_lbs: 40, sets: 3, duration_seconds: 40 });
+  assert.deepEqual([untitledCarry.title, untitledCarry.weight_lbs, untitledCarry.weight_review], ["Suitcase carry", 40, "single_implement"]);
+  // A supplied title is still a swap, and an unplanned exercise keeps its id.
+  const swapped = await save({ exercise_id: "squat", title: "Dumbbell curl", weight_lbs: 35, weight_basis: "per_side", sets: 3, reps: 10 });
+  assert.deepEqual([swapped.title, swapped.weight_lbs, swapped.weight_basis], ["Dumbbell curl", 35, "per_side"]);
+  assert.equal((await save({ exercise_id: "extra", sets: 3, reps: 10 })).title, "extra");
+
+  // The card returns an untouched flagged total with its reason. It stays whole
+  // even when the rules would halve a fresh total under this title.
+  const kept = { exercise_id: "curl", title: "Seated hammer curl", weight_lbs: "70", weight_basis: "total", sets: "4", reps: "10" };
+  const flagged = await save({ ...kept, weight_review: "sidedness_differs_from_plan" });
+  assert.deepEqual([flagged.weight_lbs, flagged.weight_basis, flagged.weight_review, flagged.total_weight_lbs], [70, "total", "sidedness_differs_from_plan", 2800]);
+  const unknownReason = await save({ ...kept, weight_review: "made up" });
+  assert.deepEqual([unknownReason.weight_lbs, unknownReason.weight_basis, unknownReason.weight_review], [35, "per_side", undefined]);
+
   const imported = await call("POST", "/api/plans/import", {
     week_start_date: "2026-12-14",
     goals: ["Keep training"],

@@ -295,6 +295,13 @@ function sidednessTitle({ prescriptionTitle, selectedTitle } = {}) {
   return selected;
 }
 
+// The short name to store when a log arrives without a title. Falls back to the
+// whole prescription when shortening it would name a different movement.
+function plannedMovementTitle(plannedTitle) {
+  const short = baseExerciseTitle(plannedTitle);
+  return short && movementTitleKey(short) === movementTitleKey(plannedTitle) ? short : plannedTitle;
+}
+
 function unilateralRepsLabel(title) {
   return isUnilateralExercise(title) ? `reps / ${unilateralSideUnit(title)}` : "reps";
 }
@@ -361,7 +368,10 @@ const SINGLE_IMPLEMENT = /\b(?:suitcase|(?:single|one)[-\s]?arm|pallof|side\s+pl
 // One implement is shared by both sides, so half of it is not a real load.
 const SHARED_IMPLEMENT = /\b(?:barbell|ez[-\s]?bar|trap[-\s]?bar|smith|landmine|cable|pulley|machine|goblet|vests?|bands?|banded)\b/i;
 
-// Why an old total cannot safely be halved, or null when it can.
+const WEIGHT_REVIEW_REASONS = ["sidedness_differs_from_plan", "mixed_alternatives", "single_implement", "shared_implement", "fractional_half"];
+
+// Why an old total cannot safely be halved, or null when it can. The result is
+// one of WEIGHT_REVIEW_REASONS.
 function ambiguousTotalReason(log, plannedTitle) {
   const loggedTitle = String(log?.title || "").trim();
   const title = sidednessTitle({ prescriptionTitle: plannedTitle, selectedTitle: loggedTitle });
@@ -402,15 +412,16 @@ function withExerciseWeightBasis(log, plannedTitle) {
 }
 
 // A saved weight in the unit a card for `title` asks for. Returns null when
-// the log is a total that cannot safely be split.
-function weightForTitle(log, title) {
+// the log is a total that cannot safely be split. Pass plannedTitle when the
+// log belongs to the card's own prescription.
+function weightForTitle(log, title, plannedTitle) {
   const weight = loggedNumber(log?.weight_lbs);
   if (weight === null || weight === 0) return weight;
   const basis = normalizeWeightBasis(log.weight_basis) || TOTAL;
   const target = weightBasisForTitle(title);
   if (basis === target) return weight;
   if (basis === PER_SIDE) return weight * 2;
-  if (log.weight_review || ambiguousTotalReason(log)) return null;
+  if (log.weight_review || ambiguousTotalReason(log, plannedTitle)) return null;
   return weight / 2;
 }
 
@@ -612,12 +623,14 @@ if (typeof module !== "undefined" && module.exports) {
     weightLabel,
     exerciseLogVolume,
     exerciseVolumeFormulaText,
+    WEIGHT_REVIEW_REASONS,
     ambiguousTotalReason,
     withExerciseWeightBasis,
     weightForTitle,
     formatLoggedWeight,
     logHasStrengthData,
     sidednessTitle,
+    plannedMovementTitle,
     prefillFromLog,
     previousStrengthSession,
     progressionCue,
