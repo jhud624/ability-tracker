@@ -5,6 +5,46 @@ const { exerciseLogVolume, normalizeWeightBasis, withExerciseWeightBasis } = req
 
 const WEIGHT_BASIS_VERSION = 1;
 
+// The athlete confirmed that these four hammer curls were logged as 35 lb in
+// each hand, not as a total, so they keep 35 and are not halved. Nothing in the
+// logs shows this, so do not widen the list into a rule about hammer curls.
+const CONFIRMED_PER_SIDE_LOGS = [
+  { date: "2026-07-20", activity_id: "act-2026-07-20-full-atg-back-arms", exercise_id: "act-2026-07-20-full-atg-back-arms-17", weight_lbs: 35 },
+  { date: "2026-11-18", activity_id: "act-2026-11-18-fullbody-b-goblet", exercise_id: "st-2026-11-18-hammer-curl", weight_lbs: 35 },
+  { date: "2026-12-02", activity_id: "act-2026-12-02-fullbody-b-goblet", exercise_id: "st-2026-12-02-hammer-curl", weight_lbs: 35 },
+  { date: "2026-12-26", activity_id: "act-2026-12-26-fullbody-b-reduced", exercise_id: "st-2026-12-26-hammer-curl", weight_lbs: 35 }
+];
+
+// The planned date, or the one in the activity id once the plan is gone.
+function activityDate(plans, activityId) {
+  for (const plan of plans || []) {
+    const activity = (plan?.activities || []).find((item) => item.activity_id === activityId);
+    if (activity?.date) return activity.date;
+  }
+  return activityId.match(/^act-(\d{4}-\d{2}-\d{2})-/)?.[1] || "";
+}
+
+// A log that now holds another weight or movement is not the one that was
+// confirmed, so it goes through the normal rules.
+function isConfirmedPerSide(log, plans, activityId, exerciseId) {
+  const confirmed = CONFIRMED_PER_SIDE_LOGS.find((item) => item.activity_id === activityId && item.exercise_id === exerciseId);
+  return Boolean(confirmed)
+    && Number(log.weight_lbs) === confirmed.weight_lbs
+    && /hammer curl/i.test(log.title || "")
+    && activityDate(plans, activityId) === confirmed.date;
+}
+
+function keepAsPerSide(log) {
+  const next = { ...log, weight_basis: "per_side" };
+  return {
+    ...next,
+    total_weight_lbs: exerciseLogVolume(next),
+    // The number as it was logged. Unlike converted_from_total_lbs, it was
+    // never a total.
+    confirmed_per_side_original_lbs: Number(log.weight_lbs)
+  };
+}
+
 function plannedExerciseTitles(plans) {
   const titles = new Map();
   for (const plan of plans || []) {
@@ -48,8 +88,12 @@ function migrateExerciseWeights(store) {
       if (!log || typeof log !== "object") continue;
       let current = log;
       if (!normalizeWeightBasis(log.weight_basis)) {
-        titles = titles || plannedExerciseTitles(store.plans);
-        current = migrateLog(log, titles.get(`${activityId}\u0000${exerciseId}`) || "");
+        if (isConfirmedPerSide(log, store.plans, activityId, exerciseId)) {
+          current = keepAsPerSide(log);
+        } else {
+          titles = titles || plannedExerciseTitles(store.plans);
+          current = migrateLog(log, titles.get(`${activityId}\u0000${exerciseId}`) || "");
+        }
         if (nextLogs === logs) nextLogs = { ...logs };
         nextLogs[exerciseId] = current;
       }

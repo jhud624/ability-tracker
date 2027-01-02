@@ -108,6 +108,91 @@ test("migration halves sided totals once, keeps volume, and never halves again",
   assert.equal(mixed.bug40.weight_lbs, 20);
 });
 
+// [date, activity id, exercise id, title, sets, volume when 35 is per side]
+const CONFIRMED_HAMMER_CURLS = [
+  ["2026-07-20", "act-2026-07-20-full-atg-back-arms", "act-2026-07-20-full-atg-back-arms-17", "Hammer curl — 2x10–12", 2, 2100],
+  ["2026-11-18", "act-2026-11-18-fullbody-b-goblet", "st-2026-11-18-hammer-curl", "Seated hammer curl", 3, 3150],
+  ["2026-12-02", "act-2026-12-02-fullbody-b-goblet", "st-2026-12-02-hammer-curl", "Seated hammer curl", 3, 3150],
+  ["2026-12-26", "act-2026-12-26-fullbody-b-reduced", "st-2026-12-26-hammer-curl", "Seated hammer curl", 3, 3150]
+];
+
+function confirmedHammerStore({ planned = false, plannedDate, log: changes = {} } = {}) {
+  const store = storeWith({});
+  for (const [date, activityId, exerciseId, title, sets] of CONFIRMED_HAMMER_CURLS) {
+    const log = { exercise_id: exerciseId, title, weight_lbs: 35, sets, reps: 15, total_weight_lbs: 35 * sets * 15, ...changes };
+    store.exercise_logs[activityId] = { [exerciseId]: log };
+    if (planned) {
+      store.plans[0].activities.push({
+        activity_id: activityId,
+        date: plannedDate || date,
+        title: "Full body",
+        type: "strength",
+        subtasks: [{ subtask_id: exerciseId, title }]
+      });
+    }
+  }
+  return store;
+}
+
+const confirmedLogs = (store) => CONFIRMED_HAMMER_CURLS.map(([, activityId, exerciseId]) => store.exercise_logs[activityId][exerciseId]);
+
+test("the four hammer curls confirmed as 35 per hand are not halved, with or without their plan", () => {
+  for (const planned of [false, true]) {
+    const store = confirmedHammerStore({ planned });
+    const original = clone(store);
+    const first = migrateStore(store);
+    confirmedLogs(first).forEach((log, index) => {
+      const [date, , , title, , volume] = CONFIRMED_HAMMER_CURLS[index];
+      assert.deepEqual(
+        [log.title, log.weight_lbs, log.weight_basis, log.total_weight_lbs, log.confirmed_per_side_original_lbs],
+        [title, 35, "per_side", volume, 35],
+        date
+      );
+      assert.equal("converted_from_total_lbs" in log, false, "35 was never a total");
+      assert.equal(formatLoggedWeight(log, log.title), "35 lb/side");
+    });
+    const volume = (logs) => logs.reduce((sum, log) => sum + exerciseLogVolume(log), 0);
+    assert.equal(volume(confirmedLogs(first)) - volume(confirmedLogs(original)), 5775);
+    assert.deepEqual(first.weight_basis_review, []);
+    assert.deepEqual([store.exercise_logs, store.plans], [original.exercise_logs, original.plans], "the input store is not changed");
+
+    assert.deepEqual(migrateStore(migrateStore(clone(first))).exercise_logs, first.exercise_logs);
+    // Restoring the old store converts it to the same result.
+    assert.deepEqual(migrateStore(clone(original)).exercise_logs, first.exercise_logs);
+  }
+});
+
+test("every other hammer curl is still halved, including others logged at 35", () => {
+  const store = confirmedHammerStore();
+  const hammer = (weight) => ({ title: "Seated hammer curl", weight_lbs: weight, sets: 3, reps: 15, total_weight_lbs: weight * 45 });
+  const [, decemberActivity, decemberExercise] = CONFIRMED_HAMMER_CURLS[3];
+  store.exercise_logs["act-2026-12-20-other"] = { "st-2026-12-20-hammer-curl": hammer(35), [decemberExercise]: hammer(35), heavy: hammer(70) };
+  store.exercise_logs[decemberActivity].second = hammer(35);
+  const logs = migrateStore(store).exercise_logs;
+  const others = [...Object.values(logs["act-2026-12-20-other"]), logs[decemberActivity].second];
+  assert.deepEqual(
+    others.map((log) => [log.weight_lbs, log.weight_basis, log.total_weight_lbs, log.converted_from_total_lbs, log.confirmed_per_side_original_lbs]),
+    [[17.5, "per_side", 1575, 35, undefined], [17.5, "per_side", 1575, 35, undefined], [35, "per_side", 3150, 70, undefined], [17.5, "per_side", 1575, 35, undefined]]
+  );
+});
+
+test("a confirmed log that no longer matches what was confirmed follows the normal rules", () => {
+  const cases = [
+    [{ log: { weight_lbs: 70 } }, [35, "per_side", 70]],
+    [{ log: { title: "Barbell curl" } }, [35, "total", undefined]],
+    [{ planned: true, plannedDate: "2026-12-19" }, [17.5, "per_side", 35]]
+  ];
+  for (const [options, expected] of cases) {
+    for (const log of confirmedLogs(migrateStore(confirmedHammerStore(options)))) {
+      assert.deepEqual([log.weight_lbs, log.weight_basis, log.converted_from_total_lbs], expected, JSON.stringify(options));
+      assert.equal(log.confirmed_per_side_original_lbs, undefined);
+    }
+  }
+  // A weight already entered per side is left as it is.
+  const entered = confirmedHammerStore({ log: { weight_lbs: 30, weight_basis: "per_side" } });
+  assert.deepEqual(migrateStore(entered).exercise_logs, entered.exercise_logs);
+});
+
 test("per-side, zero, and blank weights are not converted", () => {
   const logs = migrateStore(storeWith({
     fresh: ["Dead bug", { title: "Dead bug", weight_lbs: 20, weight_basis: "per_side", sets: 2, reps: 10, total_weight_lbs: 800 }],
